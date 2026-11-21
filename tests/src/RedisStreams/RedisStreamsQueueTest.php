@@ -166,6 +166,39 @@ final class RedisStreamsQueueTest extends RedisTestCase
     }
 
     /**
+     * Redis's delivery counter can be set to anything (`XCLAIM … RETRYCOUNT`): the reclaim reads it in one step,
+     * capped at the codec's ceiling, and returns at once whatever it says.
+     */
+    public function testAForgedDeliveryCounterIsCappedAndCostsNothing(): void
+    {
+        $redis = self::connect();
+        $clock = new MovableClock();
+        $first = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-1', 1));
+        $second = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-2', 1));
+        $first->dispatch(new SendInvoice('inv-1'));
+        $receipt = $first->receive('default')?->receipt;
+        static::assertIsString($receipt);
+        static::assertIsArray($redis->rawCommand(
+            'XCLAIM',
+            $this->prefix . 'default',
+            'waffle',
+            'worker-1',
+            '0',
+            $receipt,
+            'RETRYCOUNT',
+            '1000000000000',
+        ));
+        usleep(5_000);
+
+        $started = hrtime(true);
+        $reclaimed = $second->receive('default');
+        $elapsedMs = (hrtime(true) - $started) / 1_000_000;
+
+        static::assertSame(EnvelopeCodec::MAX_ATTEMPTS, $reclaimed?->attempts);
+        static::assertLessThan(1_000, $elapsedMs, 'The count is not added one by one.');
+    }
+
+    /**
      * Redis 7 scans at most COUNT x 10 pending entries per XAUTOCLAIM call. Ten
      * deliveries a live worker still holds at the head of the pending list must
      * not hide the abandoned delivery behind them.

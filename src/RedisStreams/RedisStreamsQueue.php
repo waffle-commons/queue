@@ -33,6 +33,7 @@ use function array_key_exists;
 use function bin2hex;
 use function is_array;
 use function max;
+use function min;
 use function random_bytes;
 use function str_contains;
 
@@ -198,9 +199,17 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
             // A reclaimed delivery was left unsettled by a worker that stopped: each such stop counts as a
             // failed attempt. Redis counts the deliveries itself (XPENDING), so the count survives every
             // crash, where the stored envelope only knows the attempts released before.
-            for ($stops = max(1, $reclaimed[3] - 1); $stops > 0; $stops--) {
-                $envelope = $envelope->withNextAttempt($now);
-            }
+            // One step, and capped: Redis's counter can be set to anything (XCLAIM … RETRYCOUNT), and adding the
+            // stops one by one would keep every worker that reclaims the entry busy for as long as it says.
+            $stops = max(1, $reclaimed[3] - 1);
+            $envelope = new Envelope(
+                $envelope->id,
+                $envelope->message,
+                $envelope->queue,
+                $now,
+                min(EnvelopeCodec::MAX_ATTEMPTS, $envelope->attempts + min($stops, EnvelopeCodec::MAX_ATTEMPTS)),
+                $envelope->traceContext,
+            );
 
             return $envelope->withReceipt($entry[0]);
         } catch (RedisException $exception) {

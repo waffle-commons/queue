@@ -30,6 +30,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- A reclaim adds the stopped deliveries Redis counts in one step, capped at `EnvelopeCodec::MAX_ATTEMPTS`: a delivery counter set by hand (`XCLAIM … RETRYCOUNT`) can no longer keep a worker busy.
 - The codec reads as `malformed` an entry whose `attempts` exceed `EnvelopeCodec::MAX_ATTEMPTS` (1 000 000) or whose `id` is not printable `[A-Za-z0-9._-]`, at most 64: an entry is untrusted, and such values would overflow or break a log line.
 - An entry without an `envelope` field is set aside with its raw fields (reason `malformed`) and settled, on a read and on a reclaim, instead of staying pending.
 - A reclaimed delivery counts every worker that stopped while holding it, from Redis's own delivery counter (`XPENDING`): a message that kills each worker now reaches the attempt limit instead of coming back for ever.
