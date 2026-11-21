@@ -68,6 +68,16 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
     public const int TRIM_BATCH = 100;
 
     /**
+     * Deletes a dead letter's record and its order entry, atomically (M-api-async-13).
+     * KEYS: the records hash, the order set. ARGV: the envelope id.
+     */
+    private const string REMOVE = <<<'LUA'
+        redis.call('HDEL', KEYS[1], ARGV[1])
+        redis.call('ZREM', KEYS[2], ARGV[1])
+        return 1
+        LUA;
+
+    /**
      * @param int $retentionSeconds How long a dead letter is kept; each store() trims the older ones.
      *
      * @throws InvalidArgumentException When the retention is not positive.
@@ -195,7 +205,9 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         $lease = $this->acquire();
         try {
             $redis = self::client($lease);
-            if ($redis->hDel($this->records(), $id) === false || $redis->zRem($this->order(), $id) === false) {
+            // One script (M-api-async-13): a stop between the two can no longer leave an order entry without a record.
+            $removed = [$redis->eval(self::REMOVE, [$this->records(), $this->order(), $id], 2)];
+            if ($removed[0] === false) {
                 throw QueueException::refused($redis);
             }
         } catch (RedisException $exception) {

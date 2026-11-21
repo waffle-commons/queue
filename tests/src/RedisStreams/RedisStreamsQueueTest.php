@@ -21,7 +21,7 @@ use Waffle\Commons\Queue\RedisStreams\Reclaimer;
 use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
 use Waffle\Commons\Queue\RedisStreams\StreamOptions;
 use Waffle\Commons\Queue\RedisStreams\StreamReply;
-use WaffleTests\Commons\Queue\Fixture\FailingXAddRedis;
+use WaffleTests\Commons\Queue\Fixture\FailingSetAsideRedis;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
 use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
@@ -286,6 +286,44 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertSame(1, $reclaimed->attempts);
     }
 
+    /**
+     * M-api-async-13: acknowledge() settles and deletes the entry in one script, so a worker that stops between
+     * the two commands can no longer leave an acknowledged entry that nothing deletes.
+     */
+    public function testAcknowledgeSettlesAndDeletesInOneScript(): void
+    {
+        $redis = self::connect();
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $queue->dispatch(new SendInvoice('inv-1'));
+        $received = $queue->receive('default');
+        static::assertNotNull($received);
+
+        $before = self::evalCalls($redis);
+        $queue->acknowledge($received);
+
+        static::assertSame(1, self::evalCalls($redis) - $before, 'One script, one round trip.');
+        static::assertSame(0, $redis->xLen($this->prefix . 'default'));
+    }
+
+    /**
+     * M-api-async-13: setting an entry aside (copy to `:unreadable`, ack, delete) is one script, so a stop between
+     * the commands can no longer leave a second copy behind after the reclaim.
+     */
+    public function testSettingAnEntryAsideIsOneScript(): void
+    {
+        $redis = self::connect();
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '{"type":"App\\\\Evil"}']);
+
+        $before = self::evalCalls($redis);
+        static::assertNull($queue->receive('default'));
+
+        // receive() promotes due delayed messages in its own script first; setting aside is the second.
+        static::assertSame(2, self::evalCalls($redis) - $before);
+        static::assertSame(1, $redis->xLen($this->prefix . 'default:unreadable'));
+        static::assertSame(0, $redis->xLen($this->prefix . 'default'));
+    }
+
     public function testAnEntryNoHandlerAllowsIsSetAsideInsteadOfBlockingTheQueue(): void
     {
         $redis = self::connect();
@@ -455,7 +493,7 @@ final class RedisStreamsQueueTest extends RedisTestCase
     public function testATransportFailureWhileSettingAsideKeepsNoEntry(): void
     {
         $host = getenv('WAFFLE_TEST_REDIS_HOST');
-        $redis = new FailingXAddRedis();
+        $redis = new FailingSetAsideRedis();
         $redis->connect(is_string($host) && $host !== '' ? $host : 'waffle-redis', 6379, 1.5);
         self::connect()->xAdd($this->prefix . 'default', '*', ['envelope' => '{oops']);
         $queue = new RedisStreamsQueue(
@@ -807,5 +845,18 @@ final class RedisStreamsQueueTest extends RedisTestCase
         $this->expectExceptionMessage('Redis refused the command: WRONGTYPE');
 
         $queue->receive('other');
+    }
+
+    /**
+     * How many EVAL calls Redis has served: an operation that writes several keys in one script adds exactly one.
+     */
+    private static function evalCalls(Redis $redis): int
+    {
+        $stats = $redis->info('commandstats');
+        $line = is_array($stats) && is_string($stats['cmdstat_eval'] ?? null) ? $stats['cmdstat_eval'] : '';
+
+        $match = [];
+
+        return preg_match('/calls=(\d+)/', $line, $match) === 1 ? (int) $match[1] : 0;
     }
 }

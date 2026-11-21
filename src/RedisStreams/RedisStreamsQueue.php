@@ -93,6 +93,32 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         return 1
         LUA;
 
+    /**
+     * Settles a delivery and deletes its entry, atomically (M-api-async-13); returns 0, deleting nothing, when the
+     * delivery was already settled elsewhere.
+     * KEYS: the stream. ARGV: group, entry id.
+     */
+    private const string ACKNOWLEDGE = <<<'LUA'
+        local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+        if acked == 0 then
+            return 0
+        end
+        redis.call('XDEL', KEYS[1], ARGV[2])
+        return acked
+        LUA;
+
+    /**
+     * Copies an entry to the capped `:unreadable` stream, then settles and deletes it, atomically (M-api-async-13).
+     * KEYS: the stream, the unreadable stream. ARGV: group, entry id, max length, entry, reason, type, error.
+     */
+    private const string SET_ASIDE = <<<'LUA'
+        redis.call('XADD', KEYS[2], 'MAXLEN', ARGV[3], '*',
+            'entry', ARGV[4], 'from', ARGV[2], 'reason', ARGV[5], 'type', ARGV[6], 'error', ARGV[7])
+        redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+        redis.call('XDEL', KEYS[1], ARGV[2])
+        return 1
+        LUA;
+
     public function __construct(
         private RedisConnectionPoolInterface $pool,
         private EnvelopeCodec $codec,
@@ -236,20 +262,14 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         $lease = $this->acquire();
         try {
             $redis = self::client($lease);
-            $acked = $redis->xAck($stream, $this->options->group, [$receipt]);
-            if ($acked === false) {
+            $acked = [$redis->eval(self::ACKNOWLEDGE, [$stream, $this->options->group, $receipt], 1)];
+            if ($acked[0] === false) {
                 throw QueueException::refused($redis);
             }
 
-            if ($acked === 0) {
+            if ($acked[0] === 0) {
                 // Another worker reclaimed and settled it while this one held it longer than the claim idle time.
                 $this->alreadySettled($envelope, 'acknowledge');
-
-                return;
-            }
-
-            if ($redis->xDel($stream, [$receipt]) === false) {
-                throw QueueException::refused($redis);
             }
         } catch (RedisException $exception) {
             throw QueueException::transport($exception);
@@ -373,23 +393,23 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     ): void {
         $stream = $this->options->stream($queue);
         try {
-            // Capped (exact MAXLEN): the stream keeps the most recent set-asides, never every one.
-            if (
-                $redis->xAdd(
+            // One script: capped (exact MAXLEN) copy, then settle and delete, so a stop in between leaves no copy.
+            $setAside = [$redis->eval(
+                self::SET_ASIDE,
+                [
+                    $stream,
                     $this->options->unreadable($queue),
-                    '*',
-                    [
-                        'entry' => $json,
-                        'from' => $entryId,
-                        'reason' => $why->reason->value,
-                        'type' => $why->type ?? '',
-                        'error' => $why->error ?? '',
-                    ],
-                    $this->options->unreadableMaxLength,
-                ) === false
-                || $redis->xAck($stream, $this->options->group, [$entryId]) === false
-                || $redis->xDel($stream, [$entryId]) === false
-            ) {
+                    $this->options->group,
+                    $entryId,
+                    (string) $this->options->unreadableMaxLength,
+                    $json,
+                    $why->reason->value,
+                    $why->type ?? '',
+                    $why->error ?? '',
+                ],
+                2,
+            )];
+            if ($setAside[0] === false) {
                 throw QueueException::refused($redis);
             }
         } catch (RedisException $failure) {
