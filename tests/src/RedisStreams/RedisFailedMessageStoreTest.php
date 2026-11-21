@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Redis;
+use RedisException;
 use stdClass;
 use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Contracts\Queue\MessageInterface;
@@ -283,6 +284,34 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
                 static::fail('The operation must fail.');
             } catch (QueueException) {
                 static::addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * S-B3-05: a raw `RedisException` from the pool while leasing is a `QueueException` for every operation.
+     */
+    public function testARedisExceptionRaisedWhileLeasingIsAQueueException(): void
+    {
+        $store = new RedisFailedMessageStore(
+            new RedisPool(static function (): never {
+                throw new RedisException('Connection refused');
+            }),
+            self::codec(),
+            new MovableClock(),
+            $this->prefix,
+        );
+
+        foreach ([
+            static fn() => $store->store(self::envelope('msg-1'), 'reason'),
+            $store->list(...),
+            static fn() => $store->remove('msg-1'),
+        ] as $operation) {
+            try {
+                $operation();
+                static::fail('The operation must fail.');
+            } catch (QueueException $exception) {
+                static::assertInstanceOf(RedisException::class, $exception->getPrevious());
             }
         }
     }

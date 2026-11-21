@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Redis;
+use RedisException;
 use stdClass;
 use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Contracts\Telemetry\SpanContextInterface;
@@ -710,6 +711,38 @@ final class RedisStreamsQueueTest extends RedisTestCase
         $this->expectExceptionMessage('The queue transport failed: No healthy client.');
 
         $queue->dispatch(new SendInvoice('inv-1'));
+    }
+
+    /**
+     * S-B3-05: the pool's client factory (connect) and its lease ping can raise a raw `RedisException`; every
+     * operation reports it as the `QueueExceptionInterface` the contracts declare, never as the raw one.
+     */
+    public function testARedisExceptionRaisedWhileLeasingIsATransportFailure(): void
+    {
+        $queue = new RedisStreamsQueue(
+            new RedisPool(static function (): never {
+                throw new RedisException('Connection refused');
+            }),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+        );
+        $envelope = new Envelope('msg-1', new SendInvoice('inv-1'), 'default', new DateTimeImmutable(), receipt: '0-1');
+
+        foreach ([
+            static fn() => $queue->dispatch(new SendInvoice('inv-1')),
+            static fn() => $queue->receive('default'),
+            static fn() => $queue->acknowledge($envelope),
+            static fn() => $queue->release($envelope, new DateTimeImmutable()),
+        ] as $operation) {
+            try {
+                $operation();
+                static::fail('The operation must fail.');
+            } catch (QueueException $exception) {
+                static::assertSame('The queue transport failed: Connection refused', $exception->getMessage());
+                static::assertInstanceOf(RedisException::class, $exception->getPrevious());
+            }
+        }
     }
 
     public function testARedisThatIsUnreachableIsATransportFailure(): void

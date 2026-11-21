@@ -435,13 +435,14 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
-     * @throws QueueException When the pool has no healthy connection.
+     * @throws QueueException When the pool has no healthy connection, or Redis fails while leasing.
      */
     private function acquire(): RedisConnectionInterface
     {
         try {
             return $this->pool->acquire();
-        } catch (DatabaseExceptionInterface $exception) {
+        } catch (DatabaseExceptionInterface|RedisException $exception) {
+            // The pool's client factory (connect) and its lease ping can raise a raw RedisException (S-B3-05).
             throw QueueException::transport($exception);
         }
     }
