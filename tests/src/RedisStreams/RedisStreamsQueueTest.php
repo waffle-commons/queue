@@ -266,6 +266,46 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertSame('malformed', $logger->records[1]['context']['reason'] ?? null);
     }
 
+    /**
+     * A set-aside Redis refuses leaves no entry content in the queue's own frames when a trace records its
+     * arguments: the entry is a `#[\SensitiveParameter]` of setAside(). (phpredis's own internal frame, in the
+     * previous exception of a transport failure, is outside the queue's reach.)
+     */
+    public function testARefusedSetAsideLeavesNoEntryInTheQueuesFrames(): void
+    {
+        $redis = self::connect();
+        $redis->set($this->prefix . 'default:unreadable', 'not a stream');
+        $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '{"type":"App\\\\Evil","payload":"n33dle-entry"}']);
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $queue->receive('default');
+            static::fail('The set-aside was accepted.');
+        } catch (QueueException $exception) {
+            $frames = [];
+            foreach ($exception->getTrace() as $frame) {
+                $class = $frame['class'] ?? null;
+                if (!is_string($class) || !str_starts_with($class, 'Waffle\\Commons\\Queue\\')) {
+                    continue;
+                }
+
+                if (str_contains(
+                    var_export(array_filter($frame['args'] ?? [], is_string(...)), true),
+                    'n33dle-entry',
+                )) {
+                    $frames[] = $class;
+                }
+            }
+
+            static::assertSame([], $frames);
+        } finally {
+            if (is_string($previous)) {
+                ini_set('zend.exception_ignore_args', $previous);
+            }
+        }
+    }
+
     public function testAnEntryWithoutAnEnvelopeFieldIsIgnored(): void
     {
         $redis = self::connect();
