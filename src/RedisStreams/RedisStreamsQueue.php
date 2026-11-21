@@ -170,6 +170,12 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
             }
 
             $envelope = $this->codec->read($entry[1]);
+            // An envelope that names another queue than the stream it was read from would be settled on
+            // that other queue's keys: it is set aside instead, never handed out.
+            if (!$envelope instanceof Unreadable && $envelope->queue !== $queue) {
+                $envelope = new Unreadable(UnreadableReason::Malformed, $envelope->message::class);
+            }
+
             if ($envelope instanceof Unreadable) {
                 $this->setAside($redis, $queue, $entry[0], $entry[1], $envelope);
 

@@ -6,6 +6,7 @@ namespace Waffle\Commons\Queue\RedisStreams;
 
 use InvalidArgumentException;
 
+use function in_array;
 use function mb_substr;
 use function preg_match;
 use function sprintf;
@@ -15,7 +16,7 @@ use function sprintf;
  *
  * Each queue is one stream (`{prefix}{queue}`) read by one consumer group; a
  * queue name keeps to letters, digits, `.`, `_` and `-`, so it never produces
- * another queue's keys or the dead-letter store's (`{prefix}failed:*`);
+ * another queue's keys, and `failed` is reserved for the dead-letter store;
  * delayed messages wait in a sorted set (`{prefix}{queue}:delayed`) until they
  * are due, and entries no allowed message class matches are set aside in
  * `{prefix}{queue}:unreadable`, which keeps the most recent `unreadableMaxLength`
@@ -73,8 +74,11 @@ final class StreamOptions
         },
     ) {}
 
-    /** A queue name: letters, digits, `.`, `_` and `-`, at most 200 characters. No `:`, so no name produces another key. */
-    public const string QUEUE_NAME = '/^[A-Za-z0-9._-]{1,200}$/D';
+    /** A queue name: letters, digits, `.`, `_` and `-`, at most 200 characters. No `:`, so no name produces another queue's keys. */
+    public const string QUEUE_NAME_PATTERN = '/^[A-Za-z0-9._-]{1,200}$/D';
+
+    /** The queue names the driver keeps for itself: `failed` is the dead-letter store's hash. */
+    public const array RESERVED_QUEUE_NAMES = ['failed'];
 
     /**
      * @throws InvalidArgumentException When the queue name is not a valid one.
@@ -105,12 +109,16 @@ final class StreamOptions
      */
     private static function queue(string $queue): string
     {
-        if (preg_match(self::QUEUE_NAME, $queue) !== 1) {
+        if (preg_match(self::QUEUE_NAME_PATTERN, $queue) !== 1) {
             throw new InvalidArgumentException(sprintf('A queue name keeps to letters, digits, ".", "_" and "-" (at most 200), "%s" given.', mb_substr(
                 $queue,
                 0,
                 64,
             )));
+        }
+
+        if (in_array($queue, self::RESERVED_QUEUE_NAMES, true)) {
+            throw new InvalidArgumentException(sprintf('A queue name must not be "%s": it is reserved.', $queue));
         }
 
         return $queue;

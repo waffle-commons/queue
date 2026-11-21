@@ -70,6 +70,7 @@ final class StreamOptionsTest extends TestCase
         yield 'a space' => ['my queue'];
         yield 'a glob' => ['emails*'];
         yield 'too long' => [str_repeat('q', 201)];
+        yield 'the dead-letter store\'s hash' => ['failed'];
     }
 
     #[DataProvider('invalidQueueNames')]
@@ -88,7 +89,7 @@ final class StreamOptionsTest extends TestCase
         $options = new StreamOptions('worker-1', 'p:');
 
         static::assertSame('p:emails.v2_high-prio', $options->stream('emails.v2_high-prio'));
-        static::assertSame('p:failed', $options->stream('failed'), 'No longer reserved: the dead letters moved.');
+        static::assertSame('p:FAILED', $options->stream('FAILED'), 'Only the exact reserved name: its key differs.');
         static::assertSame('p:a:delayed', $options->delayed('a'));
         static::assertSame('p:a:unreadable', $options->unreadable('a'));
     }

@@ -362,6 +362,34 @@ final class RedisStreamsQueueTest extends RedisTestCase
         }
     }
 
+    /**
+     * An envelope that names another queue than the stream it was read from is set aside, never handed out:
+     * settling it would touch the other queue's keys, and an invalid name would stop the worker on it again
+     * and again.
+     */
+    public function testAnEnvelopeNamingAnotherQueueIsSetAside(): void
+    {
+        $redis = self::connect();
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        foreach (['other', 'mail:delayed'] as $named) {
+            $redis->xAdd($this->prefix . 'default', '*', ['envelope' => (string) json_encode([
+                'id' => 'msg-' . $named,
+                'type' => SendInvoice::class,
+                'queue' => $named,
+                'payload' => '{"invoiceId":"inv-1"}',
+                'attempts' => 0,
+                'available_at' => 0,
+                'trace' => [],
+            ])]);
+        }
+
+        static::assertNull($queue->receive('default'));
+        static::assertNull($queue->receive('default'));
+
+        static::assertSame(2, $redis->xLen($this->prefix . 'default:unreadable'));
+        static::assertSame(0, $redis->xLen($this->prefix . 'default'));
+    }
+
     public function testAnEntryWithoutAnEnvelopeFieldIsIgnored(): void
     {
         $redis = self::connect();

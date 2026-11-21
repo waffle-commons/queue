@@ -32,7 +32,7 @@ use function json_encode;
 
 /**
  * The dead-letter store on Redis ([QUEUE-02]): a hash of failed messages by id
- * (`{prefix}failed:records`), each with its full envelope, the failure reason and the
+ * (`{prefix}failed`), each with its full envelope, the failure reason and the
  * instant, and a sorted set (`{prefix}failed:order`) that lists them oldest
  * first.
  *
@@ -207,8 +207,8 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
 
     private function records(): string
     {
-        // `failed:records`, not `failed`: a valid queue name has no `:`, so no queue ever produces it.
-        return $this->prefix . 'failed:records';
+        // `failed` is a reserved queue name (StreamOptions), so no queue's stream ever sits here.
+        return $this->prefix . 'failed';
     }
 
     private function order(): string
