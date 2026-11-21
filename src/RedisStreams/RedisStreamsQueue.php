@@ -137,7 +137,8 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
-     * @throws QueueException When Redis cannot be read.
+     * @throws QueueException           When Redis cannot be read.
+     * @throws InvalidArgumentException When the queue name is not a valid one.
      */
     #[\Override]
     public function receive(string $queue, int $timeoutMs = 0): ?Envelope
@@ -186,7 +187,8 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
-     * @throws QueueException When the envelope has no receipt or Redis refuses the acknowledgement.
+     * @throws QueueException           When the envelope has no receipt or Redis refuses the acknowledgement.
+     * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
      */
     #[\Override]
     public function acknowledge(Envelope $envelope): void
@@ -211,7 +213,8 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
-     * @throws QueueException When the envelope has no receipt, cannot be encoded, or Redis refuses it.
+     * @throws QueueException           When the envelope has no receipt, cannot be encoded, or Redis refuses it.
+     * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
      */
     #[\Override]
     public function release(Envelope $envelope, DateTimeImmutable $availableAt): void
@@ -344,7 +347,8 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
      * failure) and a counter. Neither carries the payload.
      *
      * @throws RedisException
-     * @throws QueueException When Redis refuses a command.
+     * @throws QueueException           When Redis refuses a command.
+     * @throws InvalidArgumentException When the queue name is not a valid one.
      */
     private function setAside(
         Redis $redis,

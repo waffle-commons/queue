@@ -15,6 +15,8 @@ use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\RedisFailedMessageStore;
+use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
+use Waffle\Commons\Queue\RedisStreams\StreamOptions;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
 use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
@@ -83,12 +85,12 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
         $redis = self::connect();
         $store = new RedisFailedMessageStore(self::pool(), self::codec(), new MovableClock(), $this->prefix);
         $store->store(self::envelope('msg-1'), 'readable');
-        $redis->hSet($this->prefix . 'failed', 'msg-2', '{"envelope":"{}","reason":"gone","failed_at":1}');
+        $redis->hSet($this->prefix . 'failed:records', 'msg-2', '{"envelope":"{}","reason":"gone","failed_at":1}');
         $redis->zAdd($this->prefix . 'failed:order', 2, 'msg-2');
-        $redis->hSet($this->prefix . 'failed', 'msg-3', 'not json');
+        $redis->hSet($this->prefix . 'failed:records', 'msg-3', 'not json');
         $redis->zAdd($this->prefix . 'failed:order', 3, 'msg-3');
         $redis->zAdd($this->prefix . 'failed:order', 4, 'msg-4');
-        $redis->hSet($this->prefix . 'failed', 'msg-5', '{"envelope":"{}","failed_at":5}');
+        $redis->hSet($this->prefix . 'failed:records', 'msg-5', '{"envelope":"{}","failed_at":5}');
         $redis->zAdd($this->prefix . 'failed:order', 5, 'msg-5');
 
         static::assertSame(['readable'], array_map(static fn($failed): string => $failed->reason, $store->list()));
@@ -120,7 +122,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
             'trace' => [],
         ]);
         $redis->hSet(
-            $this->prefix . 'failed',
+            $this->prefix . 'failed:records',
             'msg-2',
             (string) json_encode([
                 'envelope' => $evil,
@@ -129,7 +131,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
             ]),
         );
         $redis->zAdd($this->prefix . 'failed:order', 2, 'msg-2');
-        $redis->hSet($this->prefix . 'failed', 'msg-3', 'not json');
+        $redis->hSet($this->prefix . 'failed:records', 'msg-3', 'not json');
         $redis->zAdd($this->prefix . 'failed:order', 3, 'msg-3');
         $redis->zAdd($this->prefix . 'failed:order', 4, 'msg-4');
 
@@ -170,7 +172,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
 
         static::assertSame(['recent', 'new'], array_map(static fn($failed): string => $failed->reason, $store->list()));
         static::assertFalse(
-            $redis->hExists($this->prefix . 'failed', 'msg-1'),
+            $redis->hExists($this->prefix . 'failed:records', 'msg-1'),
             'The record goes with its index entry.',
         );
         static::assertFalse($redis->zScore($this->prefix . 'failed:order', 'msg-1'), 'The index entry goes too.');
@@ -200,7 +202,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
     {
         $redis = self::connect();
         for ($i = 0; $i < (RedisFailedMessageStore::TRIM_BATCH + 5); $i++) {
-            $redis->hSet($this->prefix . 'failed', 'old-' . $i, '{}');
+            $redis->hSet($this->prefix . 'failed:records', 'old-' . $i, '{}');
             $redis->zAdd($this->prefix . 'failed:order', $i, 'old-' . $i);
         }
 
@@ -216,7 +218,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
 
         $store->store(self::envelope('msg-2'), 'second');
         static::assertSame(2, $redis->zCard($this->prefix . 'failed:order'));
-        static::assertSame(2, $redis->hLen($this->prefix . 'failed'));
+        static::assertSame(2, $redis->hLen($this->prefix . 'failed:records'));
     }
 
     public function testRefusesARetentionThatIsNotPositive(): void
@@ -230,6 +232,30 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
             $this->prefix,
             retentionSeconds: 0,
         );
+    }
+
+    /**
+     * The dead letters live under `{prefix}failed:records` and `{prefix}failed:order`, which no valid queue name
+     * produces: a queue named `failed` and the store share a prefix without a WRONGTYPE.
+     */
+    public function testAQueueNamedFailedDoesNotCollideWithTheDeadLetters(): void
+    {
+        $redis = self::connect();
+        $queue = new RedisStreamsQueue(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            new StreamOptions('worker-1', $this->prefix),
+        );
+        $store = new RedisFailedMessageStore(self::pool(), self::codec(), new MovableClock(), $this->prefix);
+
+        $queue->dispatch(new SendInvoice('inv-1'), 'failed');
+        $store->store(self::envelope('msg-1'), 'boom');
+
+        static::assertSame(1, $redis->xLen($this->prefix . 'failed'));
+        static::assertSame(1, $redis->hLen($this->prefix . 'failed:records'));
+        static::assertCount(1, $store->list());
+        static::assertSame('inv-1', $queue->receive('failed')?->message instanceof SendInvoice ? 'inv-1' : null);
     }
 
     public function testAMessageThatCannotBeEncodedIsNotStored(): void
@@ -290,7 +316,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
     public function testCommandsRedisRefusesAreQueueExceptions(): void
     {
         $redis = self::connect();
-        $redis->set($this->prefix . 'failed', 'not a hash');
+        $redis->set($this->prefix . 'failed:records', 'not a hash');
         $redis->set($this->prefix . 'failed:order', 'not a sorted set');
         $store = new RedisFailedMessageStore(self::pool(), self::codec(), new MovableClock(), $this->prefix);
 
@@ -312,7 +338,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
     {
         $redis = self::connect();
         $redis->zAdd($this->prefix . 'failed:order', 1, 'msg-1');
-        $redis->set($this->prefix . 'failed', 'not a hash');
+        $redis->set($this->prefix . 'failed:records', 'not a hash');
         $store = new RedisFailedMessageStore(self::pool(), self::codec(), new MovableClock(), $this->prefix);
 
         $this->expectException(QueueException::class);

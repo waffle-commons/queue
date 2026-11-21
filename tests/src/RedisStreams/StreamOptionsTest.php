@@ -55,4 +55,41 @@ final class StreamOptionsTest extends TestCase
 
         new \ReflectionClass(StreamOptions::class)->newInstanceArgs(['consumer' => 'host-42', ...$override]);
     }
+
+    /**
+     * A queue name keeps to letters, digits, `.`, `_` and `-`: no `:`, so it can never produce another
+     * queue's internal keys or the dead-letter store's.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidQueueNames(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'a colon' => ['failed:order'];
+        yield 'another queue\'s delayed set' => ['emails:delayed'];
+        yield 'a space' => ['my queue'];
+        yield 'a glob' => ['emails*'];
+        yield 'too long' => [str_repeat('q', 201)];
+    }
+
+    #[DataProvider('invalidQueueNames')]
+    public function testRefusesAQueueNameThatCouldCollide(string $queue): void
+    {
+        $options = new StreamOptions('worker-1');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('A queue name');
+
+        $options->stream($queue);
+    }
+
+    public function testAcceptsAQueueNameOfTheAllowedCharacters(): void
+    {
+        $options = new StreamOptions('worker-1', 'p:');
+
+        static::assertSame('p:emails.v2_high-prio', $options->stream('emails.v2_high-prio'));
+        static::assertSame('p:failed', $options->stream('failed'), 'No longer reserved: the dead letters moved.');
+        static::assertSame('p:a:delayed', $options->delayed('a'));
+        static::assertSame('p:a:unreadable', $options->unreadable('a'));
+    }
 }

@@ -17,6 +17,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B2-07 (LOW, queue).
 - M-api-async-03 (LOW, queue).
 - S-B2-09 (LOW, queue).
+- S-B1-06 (LOW, queue).
 
 ### Added
 - `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
@@ -26,6 +27,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- **Upgrading: move the dead letters.** The dead-letter records moved from `{prefix}failed` to `{prefix}failed:records` (the order stays `{prefix}failed:order`). Before the first worker of this version starts, run `RENAME waffle:queue:failed waffle:queue:failed:records` (with your prefix) where the hash exists; otherwise the old records are no longer listed or trimmed.
+- A queue name keeps to letters, digits, `.`, `_` and `-`, at most 200 (`StreamOptions::QUEUE_NAME`); any other name is an `InvalidArgumentException` from the Redis Streams driver.
 - `psr/log` `^3.0` is now required directly (it came through the contracts before).
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.

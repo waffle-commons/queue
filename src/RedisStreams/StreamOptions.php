@@ -6,10 +6,16 @@ namespace Waffle\Commons\Queue\RedisStreams;
 
 use InvalidArgumentException;
 
+use function mb_substr;
+use function preg_match;
+use function sprintf;
+
 /**
  * Where and how the Redis Streams queue keeps its messages ([QUEUE-02]).
  *
- * Each queue is one stream (`{prefix}{queue}`) read by one consumer group;
+ * Each queue is one stream (`{prefix}{queue}`) read by one consumer group; a
+ * queue name keeps to letters, digits, `.`, `_` and `-`, so it never produces
+ * another queue's keys or the dead-letter store's (`{prefix}failed:*`);
  * delayed messages wait in a sorted set (`{prefix}{queue}:delayed`) until they
  * are due, and entries no allowed message class matches are set aside in
  * `{prefix}{queue}:unreadable`, which keeps the most recent `unreadableMaxLength`
@@ -67,19 +73,47 @@ final class StreamOptions
         },
     ) {}
 
+    /** A queue name: letters, digits, `.`, `_` and `-`, at most 200 characters. No `:`, so no name produces another key. */
+    public const string QUEUE_NAME = '/^[A-Za-z0-9._-]{1,200}$/D';
+
+    /**
+     * @throws InvalidArgumentException When the queue name is not a valid one.
+     */
     public function stream(string $queue): string
     {
-        return $this->prefix . $queue;
+        return $this->prefix . self::queue($queue);
     }
 
+    /**
+     * @throws InvalidArgumentException When the queue name is not a valid one.
+     */
     public function delayed(string $queue): string
     {
-        return $this->prefix . $queue . ':delayed';
+        return $this->prefix . self::queue($queue) . ':delayed';
     }
 
+    /**
+     * @throws InvalidArgumentException When the queue name is not a valid one.
+     */
     public function unreadable(string $queue): string
     {
-        return $this->prefix . $queue . ':unreadable';
+        return $this->prefix . self::queue($queue) . ':unreadable';
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     */
+    private static function queue(string $queue): string
+    {
+        if (preg_match(self::QUEUE_NAME, $queue) !== 1) {
+            throw new InvalidArgumentException(sprintf('A queue name keeps to letters, digits, ".", "_" and "-" (at most 200), "%s" given.', mb_substr(
+                $queue,
+                0,
+                64,
+            )));
+        }
+
+        return $queue;
     }
 
     /**
