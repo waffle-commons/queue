@@ -129,6 +129,40 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertNull($survivor->receive('default'));
     }
 
+    /**
+     * Redis 7 scans at most COUNT x 10 pending entries per XAUTOCLAIM call. Ten
+     * deliveries a live worker still holds at the head of the pending list must
+     * not hide the abandoned delivery behind them.
+     */
+    public function testAnAbandonedDeliveryBehindTenHeldOnesIsReclaimed(): void
+    {
+        $clock = new MovableClock();
+        $crashed = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-1'));
+        $survivor = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-2', 50));
+        $receipts = [];
+        for ($i = 1; $i <= 11; $i++) {
+            $crashed->dispatch(new SendInvoice('inv-' . $i));
+            $receipts[] = $crashed->receive('default')?->receipt;
+        }
+
+        $abandoned = array_pop($receipts);
+        static::assertIsString($abandoned);
+        $held = array_filter($receipts, is_string(...));
+        static::assertCount(10, $held);
+
+        // The eleventh delivery goes idle; a live worker keeps the first ten fresh.
+        usleep(80_000);
+        $redis = self::connect();
+        static::assertIsArray($redis->xClaim($this->prefix . 'default', 'waffle', 'worker-3', 0, $held, ['JUSTID']));
+
+        $reclaimed = $survivor->receive('default');
+
+        static::assertNotNull($reclaimed, 'The abandoned delivery is reclaimed.');
+        static::assertSame($abandoned, $reclaimed->receipt);
+        static::assertEquals(new SendInvoice('inv-11'), $reclaimed->message);
+        static::assertSame(1, $reclaimed->attempts);
+    }
+
     public function testAnEntryNoHandlerAllowsIsSetAsideInsteadOfBlockingTheQueue(): void
     {
         $redis = self::connect();

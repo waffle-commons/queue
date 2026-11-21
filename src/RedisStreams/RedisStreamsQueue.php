@@ -252,32 +252,44 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
      */
     private function reclaim(Redis $redis, string $stream): ?array
     {
-        // phpredis answers untyped: the reply is kept in a one-element list and
-        // narrowed in place, never bound on its own.
-        $claimed = [$redis->xAutoClaim(
-            $stream,
-            $this->options->group,
-            $this->options->consumer,
-            $this->options->claimIdleMs,
-            '0-0',
-            1,
-        )];
-        if ($claimed[0] === false) {
-            if (!str_contains((string) $redis->getLastError(), 'NOGROUP')) {
-                throw QueueException::refused($redis);
+        // One XAUTOCLAIM scans at most COUNT x 10 pending entries (Redis 7), so
+        // deliveries still held at the head of the pending list would hide an
+        // abandoned one behind them: the scan goes on from the returned cursor
+        // until it claims an entry or comes back to 0-0.
+        $cursor = '0-0';
+        do {
+            // phpredis answers untyped: the reply is kept in a one-element list and
+            // narrowed in place, never bound on its own.
+            $claimed = [$redis->xAutoClaim(
+                $stream,
+                $this->options->group,
+                $this->options->consumer,
+                $this->options->claimIdleMs,
+                $cursor,
+                1,
+            )];
+            if ($claimed[0] === false) {
+                if (!str_contains((string) $redis->getLastError(), 'NOGROUP')) {
+                    throw QueueException::refused($redis);
+                }
+
+                // No group yet: read() creates it.
+                $redis->clearLastError();
+
+                return null;
             }
 
-            // No group yet: read() creates it.
-            $redis->clearLastError();
+            if (!is_array($claimed[0]) || !array_key_exists(0, $claimed[0]) || !is_string($claimed[0][0])) {
+                return null;
+            }
 
-            return null;
-        }
+            $cursor = $claimed[0][0];
+            $entry = array_key_exists(1, $claimed[0]) && is_array($claimed[0][1])
+                ? self::firstEntry($claimed[0][1])
+                : null;
+        } while ($entry === null && $cursor !== '0-0');
 
-        if (!is_array($claimed[0]) || !array_key_exists(1, $claimed[0]) || !is_array($claimed[0][1])) {
-            return null;
-        }
-
-        return self::firstEntry($claimed[0][1]);
+        return $entry;
     }
 
     /**
