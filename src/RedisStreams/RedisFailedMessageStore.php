@@ -38,7 +38,9 @@ use function json_encode;
  *
  * A message stored again (it failed after being dispatched once more) replaces
  * its earlier record. A record is kept for the retention window (14 days by
- * default): each store() trims the older ones, in the same atomic script. A record the codec can no longer read — its message class
+ * default): each store() trims up to TRIM_BATCH older ones, in the same atomic
+ * script. Trimming runs only when a message fails: a queue that stops failing
+ * keeps its last dead letters until they are removed (`queue:failed --purge`). A record the codec can no longer read — its message class
  * is no longer handled — is left in place and skipped by `list()`, which logs
  * its id and the reason through the optional {@see QueueObservers}.
  */
@@ -48,19 +50,22 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
     public const int DEFAULT_RETENTION_SECONDS = 1_209_600;
 
     /**
-     * Stores a record and trims those past the retention window, atomically.
-     * KEYS: the records, the order. ARGV: id, record, failed at (ms), cutoff (ms).
+     * Stores a record and trims up to a batch of those past the retention window, atomically.
+     * KEYS: the records, the order. ARGV: id, record, failed at (ms), cutoff (ms), batch.
      */
     private const string STORE = <<<'LUA'
         redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
         redis.call('ZADD', KEYS[2], ARGV[3], ARGV[1])
-        local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[4])
+        local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[4], 'LIMIT', 0, tonumber(ARGV[5]))
         for _, id in ipairs(expired) do
             redis.call('HDEL', KEYS[1], id)
+            redis.call('ZREM', KEYS[2], id)
         end
-        redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[4])
         return #expired
         LUA;
+
+    /** The most dead letters one store() trims: a backlog goes over several calls, never in one long script. */
+    public const int TRIM_BATCH = 100;
 
     /**
      * @param int $retentionSeconds How long a dead letter is kept; each store() trims the older ones.
@@ -109,6 +114,7 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
                         $record,
                         (string) $failedAt,
                         (string) ($failedAt - ($this->retentionSeconds * 1000)),
+                        (string) self::TRIM_BATCH,
                     ],
                     2,
                 ) !== false;

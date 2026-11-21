@@ -173,7 +173,50 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
             $redis->hExists($this->prefix . 'failed', 'msg-1'),
             'The record goes with its index entry.',
         );
+        static::assertFalse($redis->zScore($this->prefix . 'failed:order', 'msg-1'), 'The index entry goes too.');
+        static::assertNotFalse($redis->zScore($this->prefix . 'failed:order', 'msg-2'));
         static::assertSame(RedisFailedMessageStore::DEFAULT_RETENTION_SECONDS, 1_209_600);
+    }
+
+    /**
+     * The window is exclusive at its edge: a dead letter exactly as old as the retention is kept.
+     */
+    public function testADeadLetterExactlyAtTheRetentionIsKept(): void
+    {
+        $clock = new MovableClock();
+        $store = new RedisFailedMessageStore(self::pool(), self::codec(), $clock, $this->prefix, retentionSeconds: 60);
+        $store->store(self::envelope('msg-1'), 'edge');
+        $clock->advance('+60 seconds');
+
+        $store->store(self::envelope('msg-2'), 'now');
+
+        static::assertSame(['edge', 'now'], array_map(static fn($failed): string => $failed->reason, $store->list()));
+    }
+
+    /**
+     * A backlog is trimmed a batch per store(), so no single script holds Redis for long.
+     */
+    public function testABacklogIsTrimmedABatchAtATime(): void
+    {
+        $redis = self::connect();
+        for ($i = 0; $i < (RedisFailedMessageStore::TRIM_BATCH + 5); $i++) {
+            $redis->hSet($this->prefix . 'failed', 'old-' . $i, '{}');
+            $redis->zAdd($this->prefix . 'failed:order', $i, 'old-' . $i);
+        }
+
+        $store = new RedisFailedMessageStore(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            $this->prefix,
+            retentionSeconds: 60,
+        );
+        $store->store(self::envelope('msg-1'), 'first');
+        static::assertSame(6, $redis->zCard($this->prefix . 'failed:order'), 'One batch trimmed, five old left.');
+
+        $store->store(self::envelope('msg-2'), 'second');
+        static::assertSame(2, $redis->zCard($this->prefix . 'failed:order'));
+        static::assertSame(2, $redis->hLen($this->prefix . 'failed'));
     }
 
     public function testRefusesARetentionThatIsNotPositive(): void
