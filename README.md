@@ -96,8 +96,8 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
 ## ⚠️ Delivery guarantees
 
 - **At least once.** A handler is idempotent, or de-duplicates on `$envelope->id`.
-- **Keep handlers shorter than `claimIdleMs`** (60 s by default). A delivery still running after that is reclaimed
-  by another worker and delivered a second time.
+- **Keep handlers shorter than `claimIdleMs`** (60 s by default): set it above your slowest handler. A delivery still
+  running after that is reclaimed by another worker, delivered a second time and counted as a failed attempt.
 - **Deploy the handlers before the code that dispatches a new message class.** A worker that does not know the class
   sets the entry aside as unreadable instead of handling it.
 - **Bound the payload as the consumer does.** `EnvelopeCodec` refuses at dispatch a payload longer than 1 MiB or
