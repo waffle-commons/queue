@@ -292,16 +292,21 @@ final class RedisStreamsQueueTest extends RedisTestCase
      */
     public function testAcknowledgeSettlesAndDeletesInOneScript(): void
     {
-        $redis = self::connect();
-        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $redis = self::recording();
+        $queue = new RedisStreamsQueue(
+            new RedisPool(static fn(): Redis => $redis),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+        );
         $queue->dispatch(new SendInvoice('inv-1'));
         $received = $queue->receive('default');
         static::assertNotNull($received);
 
-        $before = self::evalCalls($redis);
+        $redis->calls = [];
         $queue->acknowledge($received);
 
-        static::assertSame(1, self::evalCalls($redis) - $before, 'One script, one round trip.');
+        static::assertSame(['eval'], $redis->calls, 'One script, no separate XACK or XDEL.');
         static::assertSame(0, $redis->xLen($this->prefix . 'default'));
     }
 
@@ -311,15 +316,20 @@ final class RedisStreamsQueueTest extends RedisTestCase
      */
     public function testSettingAnEntryAsideIsOneScript(): void
     {
-        $redis = self::connect();
-        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $redis = self::recording();
+        $queue = new RedisStreamsQueue(
+            new RedisPool(static fn(): Redis => $redis),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+        );
         $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '{"type":"App\\\\Evil"}']);
 
-        $before = self::evalCalls($redis);
+        $redis->calls = [];
         static::assertNull($queue->receive('default'));
 
         // receive() promotes due delayed messages in its own script first; setting aside is the second.
-        static::assertSame(2, self::evalCalls($redis) - $before);
+        static::assertSame(['eval', 'eval'], $redis->calls, 'No separate XACK or XDEL.');
         static::assertSame(1, $redis->xLen($this->prefix . 'default:unreadable'));
         static::assertSame(0, $redis->xLen($this->prefix . 'default'));
     }
@@ -845,18 +855,5 @@ final class RedisStreamsQueueTest extends RedisTestCase
         $this->expectExceptionMessage('Redis refused the command: WRONGTYPE');
 
         $queue->receive('other');
-    }
-
-    /**
-     * How many EVAL calls Redis has served: an operation that writes several keys in one script adds exactly one.
-     */
-    private static function evalCalls(Redis $redis): int
-    {
-        $stats = $redis->info('commandstats');
-        $line = is_array($stats) && is_string($stats['cmdstat_eval'] ?? null) ? $stats['cmdstat_eval'] : '';
-
-        $match = [];
-
-        return preg_match('/calls=(\d+)/', $line, $match) === 1 ? (int) $match[1] : 0;
     }
 }

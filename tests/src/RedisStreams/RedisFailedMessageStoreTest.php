@@ -24,10 +24,6 @@ use WaffleTests\Commons\Queue\Fixture\SendInvoice;
 use WaffleTests\Commons\Queue\Fixture\UnhealthyPoolException;
 use WaffleTests\Commons\Queue\RedisTestCase;
 
-use function is_array;
-use function is_string;
-use function preg_match;
-
 #[CoversClass(RedisFailedMessageStore::class)]
 #[CoversClass(QueueException::class)]
 final class RedisFailedMessageStoreTest extends RedisTestCase
@@ -258,14 +254,19 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
      */
     public function testRemoveDeletesTheRecordAndItsOrderInOneScript(): void
     {
-        $redis = self::connect();
-        $store = new RedisFailedMessageStore(self::pool(), self::codec(), new MovableClock(), $this->prefix);
+        $redis = self::recording();
+        $store = new RedisFailedMessageStore(
+            new RedisPool(static fn(): Redis => $redis),
+            self::codec(),
+            new MovableClock(),
+            $this->prefix,
+        );
         $store->store(self::envelope('msg-1'), 'reason');
 
-        $before = self::evalCalls($redis);
+        $redis->calls = [];
         $store->remove('msg-1');
 
-        static::assertSame(1, self::evalCalls($redis) - $before, 'One script, one round trip.');
+        static::assertSame(['eval'], $redis->calls, 'One script, no separate HDEL.');
         static::assertSame(0, $redis->hLen($this->prefix . 'failed'));
         static::assertSame(0, $redis->zCard($this->prefix . 'failed:order'));
     }
@@ -382,18 +383,5 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
             $attempts,
             ['traceparent' => '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'],
         );
-    }
-
-    /**
-     * How many EVAL calls Redis has served: an operation that writes several keys in one script adds exactly one.
-     */
-    private static function evalCalls(Redis $redis): int
-    {
-        $stats = $redis->info('commandstats');
-        $line = is_array($stats) && is_string($stats['cmdstat_eval'] ?? null) ? $stats['cmdstat_eval'] : '';
-
-        $match = [];
-
-        return preg_match('/calls=(\d+)/', $line, $match) === 1 ? (int) $match[1] : 0;
     }
 }

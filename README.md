@@ -104,8 +104,10 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
   nested deeper than 64 (the serializer's `JsonCodec` defaults); give it the consumer's limits if they differ.
 - **Give the driver a `QueueObservers`** (a PSR-3 logger, a metrics registry) to see each set-aside: it is logged
   with its reason, never its payload, and counted as `waffle_queue_unreadable_total{queue,reason}`.
-- **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** The release script writes the stream and
-  the delayed set in one call; in a cluster, the two keys would have to share a hash slot.
+- **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** Each multi-key write is one script:
+  release writes the stream and the delayed set, setting aside writes the stream and its `:unreadable` copy, and the
+  dead-letter store writes its records and their order. In a cluster, each pair would have to share a hash slot.
+  A script runs whole once sent, but Redis does not roll back the commands it ran before an error.
 
 ## 📦 Installation
 

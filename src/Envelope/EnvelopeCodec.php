@@ -51,12 +51,12 @@ final readonly class EnvelopeCodec
     private const string CLASS_NAME = '/^\\\\?[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D';
 
     /** The most failed attempts an entry may claim: far above any --max-attempts, far below PHP_INT_MAX. */
+    public const int MAX_ATTEMPTS = 1_000_000;
+
     /** The seconds an instant() may stand for: milliseconds() maps any of them back without overflowing an int. */
     private const int MAX_SECONDS = 9_223_372_036_854_775;
 
     private const int MIN_SECONDS = -9_223_372_036_854_775;
-
-    public const int MAX_ATTEMPTS = 1_000_000;
 
     /** An envelope id as it may reach a log or a console: printable, at most 64 characters. */
     private const string ID = '/^[A-Za-z0-9._-]{1,64}$/D';
