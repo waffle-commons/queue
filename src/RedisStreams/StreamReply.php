@@ -8,6 +8,7 @@ use function array_key_exists;
 use function array_key_first;
 use function is_array;
 use function is_string;
+use function json_encode;
 
 /**
  * Reads the stream replies phpredis hands back untyped.
@@ -17,10 +18,11 @@ use function is_string;
 final class StreamReply
 {
     /**
-     * The id and the envelope of the first entry of a stream reply
-     * (`[id => ['envelope' => json]]`).
+     * The id, the envelope and the raw fields of the first entry of a stream reply
+     * (`[id => ['envelope' => json]]`). The envelope is null when the entry has no
+     * string `envelope` field: such an entry is set aside with its raw fields.
      *
-     * @return array{string, string}|null
+     * @return array{string, string|null, string}|null
      */
     public static function firstEntry(array $entries): ?array
     {
@@ -30,10 +32,17 @@ final class StreamReply
         }
 
         $fields = [$entries[$id] ?? null];
-        if (!is_array($fields[0]) || !array_key_exists('envelope', $fields[0]) || !is_string($fields[0]['envelope'])) {
-            return null;
+        if (!is_array($fields[0])) {
+            return [$id, null, '{}'];
         }
 
-        return [$id, $fields[0]['envelope']];
+        $envelope =
+            array_key_exists('envelope', $fields[0])
+            && is_string($fields[0]['envelope'])
+            && $fields[0]['envelope'] !== ''
+                ? $fields[0]['envelope']
+                : null;
+
+        return [$id, $envelope, (string) json_encode($fields[0], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)];
     }
 }

@@ -31,7 +31,7 @@ final readonly class Reclaimer
      * The oldest delivery left unsettled longer than the claim idle time, now
      * claimed by this consumer.
      *
-     * @return array{string, string, int}|null The entry id, its envelope and how many times Redis delivered it.
+     * @return array{string, string|null, string, int}|null The entry id, its envelope (null without one), its raw fields and how many times Redis delivered it.
      *
      * @throws RedisException
      * @throws QueueException When Redis refuses the claim.
@@ -75,7 +75,9 @@ final readonly class Reclaimer
                 : null;
         } while ($entry === null && $cursor !== '0-0');
 
-        return $entry === null ? null : [$entry[0], $entry[1], $this->deliveries($redis, $stream, $entry[0])];
+        return (
+            $entry === null ? null : [$entry[0], $entry[1], $entry[2], $this->deliveries($redis, $stream, $entry[0])]
+        );
     }
 
     /**

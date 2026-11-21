@@ -19,6 +19,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B2-09 (LOW, queue).
 - S-B1-06 (LOW, queue).
 - S-B2-01 (MEDIUM, queue).
+- S-B2-05 (LOW, queue).
 
 ### Added
 - `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
@@ -28,6 +29,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- An entry without an `envelope` field is set aside with its raw fields (reason `malformed`) and settled, on a read and on a reclaim, instead of staying pending.
 - A reclaimed delivery counts every worker that stopped while holding it, from Redis's own delivery counter (`XPENDING`): a message that kills each worker now reaches the attempt limit instead of coming back for ever.
 - `StreamOptions::QUEUE_NAME_PATTERN` is now the contracts' `QueueDispatcherInterface::QUEUE_NAME_PATTERN`; `failed` stays reserved by this driver.
 - **Breaking:** a queue name keeps to letters, digits, `.`, `_` and `-`, at most 200 (`StreamOptions::QUEUE_NAME_PATTERN`), and `failed` is reserved (`RESERVED_QUEUE_NAMES`, the dead-letter store's hash); any other name is an `Exception\InvalidQueueNameException` (an `InvalidArgumentException` and a `QueueExceptionInterface`) from the Redis Streams driver. A beta7 queue named with a `:` (`mail:high`) must be renamed, and its stream drained first. The key layout is unchanged.

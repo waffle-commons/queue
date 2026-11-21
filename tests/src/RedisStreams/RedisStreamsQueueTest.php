@@ -418,13 +418,65 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertSame(0, $redis->xLen($this->prefix . 'default'));
     }
 
-    public function testAnEntryWithoutAnEnvelopeFieldIsIgnored(): void
+    /**
+     * An entry without an envelope field is set aside with its raw fields and settled, like any entry the codec
+     * cannot read: it never stays pending, to be reclaimed and dropped at every claim idle period.
+     */
+    public function testAnEntryWithoutAnEnvelopeFieldIsSetAsideAndSettled(): void
     {
         $redis = self::connect();
-        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $logger = new RecordingLogger();
+        $queue = new RedisStreamsQueue(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+            observers: new QueueObservers($logger),
+        );
         $redis->xAdd($this->prefix . 'default', '*', ['other' => 'field']);
+        $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '']);
+        $queue->dispatch(new SendInvoice('inv-1'));
 
         static::assertNull($queue->receive('default'));
+        static::assertNull($queue->receive('default'));
+        static::assertEquals(new SendInvoice('inv-1'), $queue->receive('default')?->message, 'The queue moves on.');
+
+        static::assertSame(2, $redis->xLen($this->prefix . 'default:unreadable'));
+        $aside = $redis->xRange($this->prefix . 'default:unreadable', '-', '+');
+        static::assertIsArray($aside);
+        $first = array_values($aside)[0] ?? [];
+        static::assertIsArray($first);
+        static::assertSame('{"other":"field"}', $first['entry'] ?? null);
+        static::assertSame('malformed', $first['reason'] ?? null);
+        $pending = $redis->xPending($this->prefix . 'default', 'waffle');
+        static::assertIsArray($pending);
+        static::assertSame(1, $pending[0] ?? null, 'Only the message handed out is pending.');
+        static::assertSame(
+            ['malformed', 'malformed'],
+            array_map(static fn(array $record): ?string => is_string($record['context']['reason'] ?? null)
+                ? $record['context']['reason']
+                : null, $logger->records),
+        );
+    }
+
+    /**
+     * An entry without an envelope field that a stopped worker left pending is reclaimed and set aside too.
+     */
+    public function testAReclaimedEntryWithoutAnEnvelopeFieldIsSetAside(): void
+    {
+        $redis = self::connect();
+        $redis->xGroup('CREATE', $this->prefix . 'default', 'waffle', '0', true);
+        $redis->xAdd($this->prefix . 'default', '*', ['other' => 'field']);
+        $redis->xReadGroup('waffle', 'worker-gone', [$this->prefix . 'default' => '>'], 1);
+        usleep(5_000);
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options('worker-1', 1));
+
+        static::assertNull($queue->receive('default'));
+
+        static::assertSame(1, $redis->xLen($this->prefix . 'default:unreadable'));
+        $pending = $redis->xPending($this->prefix . 'default', 'waffle');
+        static::assertIsArray($pending);
+        static::assertSame(0, $pending[0] ?? null, 'Nothing stays pending.');
     }
 
     public function testTheDispatcherRecordsTheCurrentTraceContext(): void

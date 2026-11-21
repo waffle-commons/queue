@@ -163,8 +163,18 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
             }
 
             $reclaimed = new Reclaimer($this->options)->claim($redis, $stream);
-            $entry = $reclaimed === null ? $this->read($redis, $stream, $timeoutMs) : [$reclaimed[0], $reclaimed[1]];
+            $entry = $reclaimed === null
+                ? $this->read($redis, $stream, $timeoutMs)
+                : [$reclaimed[0], $reclaimed[1], $reclaimed[2]];
             if ($entry === null) {
+                return null;
+            }
+
+            // No envelope field: not a message at all. Set aside with its raw fields, like any unreadable entry,
+            // so it never stays pending.
+            if ($entry[1] === null) {
+                $this->setAside($redis, $queue, $entry[0], $entry[2], new Unreadable(UnreadableReason::Malformed));
+
                 return null;
             }
 
@@ -188,7 +198,7 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
             // A reclaimed delivery was left unsettled by a worker that stopped: each such stop counts as a
             // failed attempt. Redis counts the deliveries itself (XPENDING), so the count survives every
             // crash, where the stored envelope only knows the attempts released before.
-            for ($stops = max(1, $reclaimed[2] - 1); $stops > 0; $stops--) {
+            for ($stops = max(1, $reclaimed[3] - 1); $stops > 0; $stops--) {
                 $envelope = $envelope->withNextAttempt($now);
             }
 
@@ -267,7 +277,7 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
      * A new entry for this consumer, waiting up to `$timeoutMs` milliseconds;
      * the consumer group is created on first use, from the start of the stream.
      *
-     * @return array{string, string}|null The entry id and its envelope.
+     * @return array{string, string|null, string}|null The entry id, its envelope (null without one) and its raw fields.
      *
      * @throws RedisException
      * @throws QueueException When Redis refuses the read.
