@@ -334,6 +334,34 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertSame(0, $redis->xLen($this->prefix . 'default'));
     }
 
+    /**
+     * S-B2-02: with a signing key, an entry written straight into Redis (an allow-listed class with chosen data)
+     * is set aside as tampered, never handed to a handler; a dispatched message still flows.
+     */
+    public function testWithASigningKeyAForgedEntryIsSetAsideAsTampered(): void
+    {
+        $redis = self::connect();
+        $codec = new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], signingKey: str_repeat('s', 32));
+        $queue = new RedisStreamsQueue(self::pool(), $codec, new MovableClock(), $this->options());
+        $redis->xAdd($this->prefix . 'default', '*', ['envelope' => self::codec()
+            ->encodeForDispatch(
+                new Envelope('msg-forged', new SendInvoice('inv-forged'), 'default', new DateTimeImmutable()),
+            )]);
+        $queue->dispatch(new SendInvoice('inv-1'));
+
+        static::assertNull($queue->receive('default'), 'The forged entry is not handed out.');
+        static::assertEquals(new SendInvoice('inv-1'), $queue->receive('default')?->message);
+        $aside = $redis->xRange($this->prefix . 'default:unreadable', '-', '+');
+        static::assertIsArray($aside);
+        static::assertSame(
+            ['tampered'],
+            array_values(array_map(
+                static fn(array $fields): ?string => is_string($fields['reason'] ?? null) ? $fields['reason'] : null,
+                array_filter($aside, is_array(...)),
+            )),
+        );
+    }
+
     public function testAnEntryNoHandlerAllowsIsSetAsideInsteadOfBlockingTheQueue(): void
     {
         $redis = self::connect();

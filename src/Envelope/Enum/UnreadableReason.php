@@ -20,4 +20,7 @@ enum UnreadableReason: string
 
     /** Building the message failed otherwise: a wiring error, an engine error. */
     case Failed = 'failed';
+
+    /** The codec has a signing key and the entry's signature is missing or wrong: forged or altered (S-B2-02). */
+    case Tampered = 'tampered';
 }

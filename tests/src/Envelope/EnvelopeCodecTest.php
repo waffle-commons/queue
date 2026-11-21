@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
+use Waffle\Commons\Queue\Envelope\EnvelopeSigner;
 use Waffle\Commons\Queue\Envelope\Unreadable;
 use Waffle\Commons\Queue\Exception\QueueException;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
@@ -19,6 +20,7 @@ use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\SendInvoice;
 
 #[CoversClass(EnvelopeCodec::class)]
+#[CoversClass(EnvelopeSigner::class)]
 #[CoversClass(Unreadable::class)]
 final class EnvelopeCodecTest extends TestCase
 {
@@ -378,6 +380,87 @@ final class EnvelopeCodecTest extends TestCase
                 static::addToAssertionCount(1);
             }
         }
+    }
+
+    private const string KEY = 'a-signing-key-of-at-least-32-bytes!';
+
+    private static function signed(string $key = self::KEY): EnvelopeCodec
+    {
+        return new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], signingKey: $key);
+    }
+
+    private static function envelope(): Envelope
+    {
+        return new Envelope(
+            'msg-1',
+            new SendInvoice('inv-1'),
+            'default',
+            new DateTimeImmutable('2026-10-10T09:00:00+00:00'),
+        );
+    }
+
+    /**
+     * S-B2-02: with a signing key, an envelope the codec wrote reads back; one changed field, a missing or a wrong
+     * signature, or an entry written without the key is refused as tampered before any message is rebuilt.
+     */
+    public function testASignedEnvelopeReadsBackAndAnyChangeIsTampered(): void
+    {
+        $codec = self::signed();
+        $json = $codec->encodeForDispatch(self::envelope());
+
+        static::assertInstanceOf(Envelope::class, $codec->read($json));
+
+        // json_decode() returns its result untyped: it is kept in a one-element list and narrowed in place.
+        $decoded = [json_decode($json, true)];
+        static::assertIsArray($decoded[0]);
+        $entry = $decoded[0];
+        foreach ([
+            'attempts rewritten' => ['attempts' => 99] + $entry,
+            'queue rewritten' => ['queue' => 'other'] + $entry,
+            'payload rewritten' => ['payload' => '{"invoice":"inv-2"}'] + $entry,
+            'signature missing' => array_diff_key($entry, ['mac' => true]),
+            'signature wrong' => ['mac' => str_repeat('0', 64)] + $entry,
+        ] as $case => $forged) {
+            $read = $codec->read(self::json($forged));
+            static::assertInstanceOf(Unreadable::class, $read, $case);
+            static::assertSame(UnreadableReason::Tampered, $read->reason, $case);
+        }
+
+        $unsigned = self::codec()->encodeForDispatch(self::envelope());
+        static::assertSame(
+            UnreadableReason::Tampered,
+            self::reasonOf($codec->read($unsigned)),
+            'Written without the key.',
+        );
+        static::assertSame(
+            UnreadableReason::Tampered,
+            self::reasonOf(self::signed(str_repeat('b', 32))->read($json)),
+            'Signed with another key.',
+        );
+    }
+
+    /**
+     * Without a key nothing changes: an entry is read whether it carries a signature or not.
+     */
+    public function testWithoutAKeyASignatureIsIgnored(): void
+    {
+        static::assertInstanceOf(
+            Envelope::class,
+            self::codec()->read(self::signed()->encodeForDispatch(self::envelope())),
+        );
+    }
+
+    public function testRefusesASigningKeyShorterThan32Bytes(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('at least 32 bytes');
+
+        self::signed(str_repeat('k', 31));
+    }
+
+    private static function reasonOf(Envelope|Unreadable $read): ?UnreadableReason
+    {
+        return $read instanceof Unreadable ? $read->reason : null;
     }
 
     private static function codec(): EnvelopeCodec

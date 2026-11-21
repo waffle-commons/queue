@@ -427,10 +427,10 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         ];
         $message = 'Queue entry set aside as unreadable ({reason}).';
         match ($why->reason) {
-            UnreadableReason::NotAllowed, UnreadableReason::Failed => $this->observers->logger->error(
-                $message,
-                $context,
-            ),
+            UnreadableReason::NotAllowed,
+            UnreadableReason::Failed,
+            UnreadableReason::Tampered,
+                => $this->observers->logger->error($message, $context),
             UnreadableReason::Malformed, UnreadableReason::Rejected => $this->observers->logger->warning(
                 $message,
                 $context,

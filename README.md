@@ -102,6 +102,10 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
   sets the entry aside as unreadable instead of handling it.
 - **Bound the payload as the consumer does.** `EnvelopeCodec` refuses at dispatch a payload longer than 1 MiB or
   nested deeper than 64 (the serializer's `JsonCodec` defaults); give it the consumer's limits if they differ.
+- **Sign the envelopes in production:** give `EnvelopeCodec` a `signingKey` of 32 bytes or more (the same key in every
+  producer and worker). Each envelope then carries an HMAC-SHA256 of its fields, and an entry without a valid one (written
+  straight into Redis, or altered there) is set aside as `tampered` before any message is built. Without a key, nothing
+  is signed or checked: anyone who can write to the Redis keyspace can enqueue an allowed message with chosen data.
 - **Give the driver a `QueueObservers`** (a PSR-3 logger, a metrics registry) to see each set-aside: it is logged
   with its reason, never its payload, and counted as `waffle_queue_unreadable_total{queue,reason}`.
 - **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** Each multi-key write is one script:

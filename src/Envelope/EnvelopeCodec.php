@@ -61,6 +61,12 @@ final readonly class EnvelopeCodec
     /** An envelope id as it may reach a log or a console: printable, at most 64 characters. */
     private const string ID = '/^[A-Za-z0-9._-]{1,64}$/D';
 
+    /** The shortest signing key accepted: 256 bits, the floor the framework sets for an HMAC-SHA256 key. */
+    public const int MIN_SIGNING_KEY_BYTES = EnvelopeSigner::MIN_KEY_BYTES;
+
+    /** Signs and checks every envelope when the codec has a key (S-B2-02); null: unsigned. */
+    private ?EnvelopeSigner $signer;
+
     /** The serializer's own default body limit (its JsonCodec::DEFAULT_MAX_BYTES). */
     public const int DEFAULT_MAX_PAYLOAD_BYTES = 1_048_576;
 
@@ -75,18 +81,25 @@ final readonly class EnvelopeCodec
      * @param list<class-string<MessageInterface>> $messages        The message classes it rebuilds (those a handler handles).
      * @param int                                  $maxPayloadBytes The longest payload encoded, in bytes.
      * @param int                                  $maxPayloadDepth The deepest payload nesting encoded.
+     * @param string|null                          $signingKey      A secret of at least 32 bytes: every envelope is
+     *                                                              then signed, and one without a valid signature is
+     *                                                              refused as tampered (S-B2-02). Null: unsigned.
      *
-     * @throws InvalidArgumentException When a limit is not positive.
+     * @throws InvalidArgumentException When a limit is not positive, or the signing key is shorter than 32 bytes.
      */
     public function __construct(
         private DtoSerializerInterface $serializer,
         private array $messages,
         private int $maxPayloadBytes = self::DEFAULT_MAX_PAYLOAD_BYTES,
         private int $maxPayloadDepth = self::DEFAULT_MAX_PAYLOAD_DEPTH,
+        #[\SensitiveParameter]
+        ?string $signingKey = null,
     ) {
         if ($maxPayloadBytes < 1 || $maxPayloadDepth < 1) {
             throw new InvalidArgumentException('The payload limits of an envelope codec must be positive.');
         }
+
+        $this->signer = $signingKey === null ? null : new EnvelopeSigner($signingKey);
     }
 
     /**
@@ -130,18 +143,28 @@ final readonly class EnvelopeCodec
      */
     private function write(Envelope $envelope, string $payload): string
     {
-        return json_encode(
-            [
-                'id' => $envelope->id,
-                'type' => $envelope->message::class,
-                'queue' => $envelope->queue,
-                'payload' => $payload,
-                'attempts' => $envelope->attempts,
-                'available_at' => self::milliseconds($envelope->availableAt),
-                'trace' => $envelope->traceContext === [] ? new stdClass() : $envelope->traceContext,
-            ],
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
-        );
+        $entry = [
+            'id' => $envelope->id,
+            'type' => $envelope->message::class,
+            'queue' => $envelope->queue,
+            'payload' => $payload,
+            'attempts' => $envelope->attempts,
+            'available_at' => self::milliseconds($envelope->availableAt),
+            'trace' => $envelope->traceContext === [] ? new stdClass() : $envelope->traceContext,
+        ];
+        if ($this->signer !== null) {
+            $entry['mac'] = $this->signer->sign([
+                $envelope->id,
+                $envelope->message::class,
+                $envelope->queue,
+                $payload,
+                $entry['attempts'],
+                $entry['available_at'],
+                $envelope->traceContext,
+            ]);
+        }
+
+        return json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /**
@@ -200,6 +223,17 @@ final readonly class EnvelopeCodec
 
         if (!json_validate($payload)) {
             return new Unreadable(UnreadableReason::Malformed, self::reported($type));
+        }
+
+        // Signed (S-B2-02): checked before any message is rebuilt, so forged data never reaches a constructor.
+        if (
+            $this->signer !== null
+            && !$this->signer->verifies(
+                [$id, $type, $queue, $payload, $attempts, $availableAt, $trace],
+                self::text($entry, 'mac'),
+            )
+        ) {
+            return new Unreadable(UnreadableReason::Tampered, self::reported($type));
         }
 
         $message = $this->rebuild($type, $payload);
