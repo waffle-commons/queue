@@ -16,8 +16,10 @@ use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
+use Waffle\Commons\Queue\RedisStreams\Reclaimer;
 use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
 use Waffle\Commons\Queue\RedisStreams\StreamOptions;
+use Waffle\Commons\Queue\RedisStreams\StreamReply;
 use WaffleTests\Commons\Queue\Fixture\FailingXAddRedis;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
@@ -29,6 +31,8 @@ use WaffleTests\Commons\Queue\Fixture\UnhealthyPoolException;
 use WaffleTests\Commons\Queue\RedisTestCase;
 
 #[CoversClass(RedisStreamsQueue::class)]
+#[CoversClass(Reclaimer::class)]
+#[CoversClass(StreamReply::class)]
 #[CoversClass(QueueException::class)]
 #[CoversClass(EnvelopeCodec::class)]
 #[CoversClass(QueueObservers::class)]
@@ -135,6 +139,30 @@ final class RedisStreamsQueueTest extends RedisTestCase
         $survivor->acknowledge($reclaimed);
         usleep(5_000);
         static::assertNull($survivor->receive('default'));
+    }
+
+    /**
+     * Every crash counts: a delivery reclaimed twice (its worker stopped twice) comes back with two failed
+     * attempts, from Redis's own delivery counter, so a message that kills each worker reaches the limit.
+     */
+    public function testEachCrashCountsAsAFailedAttempt(): void
+    {
+        $clock = new MovableClock();
+        $first = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-1', 1));
+        $second = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-2', 1));
+        $third = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-3', 1));
+        $dispatched = $first->dispatch(new SendInvoice('inv-1'));
+        static::assertSame(0, $first->receive('default')?->attempts);
+
+        usleep(5_000);
+        $reclaimed = $second->receive('default');
+        static::assertSame($dispatched->id, $reclaimed?->id);
+        static::assertSame(1, $reclaimed->attempts);
+
+        usleep(5_000);
+        $again = $third->receive('default');
+        static::assertSame($dispatched->id, $again?->id);
+        static::assertSame(2, $again->attempts, 'The second crash counts too.');
     }
 
     /**

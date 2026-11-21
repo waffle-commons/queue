@@ -30,10 +30,8 @@ use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 
 use function array_key_exists;
-use function array_key_first;
 use function bin2hex;
 use function is_array;
-use function is_string;
 use function max;
 use function random_bytes;
 use function str_contains;
@@ -164,8 +162,8 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
                 throw QueueException::refused($redis);
             }
 
-            $reclaimed = $this->reclaim($redis, $stream);
-            $entry = $reclaimed ?? $this->read($redis, $stream, $timeoutMs);
+            $reclaimed = new Reclaimer($this->options)->claim($redis, $stream);
+            $entry = $reclaimed === null ? $this->read($redis, $stream, $timeoutMs) : [$reclaimed[0], $reclaimed[1]];
             if ($entry === null) {
                 return null;
             }
@@ -183,9 +181,18 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
                 return null;
             }
 
-            // A reclaimed delivery was left unsettled by a worker that stopped: it
-            // counts as a failed attempt.
-            return ($reclaimed === null ? $envelope : $envelope->withNextAttempt($now))->withReceipt($entry[0]);
+            if ($reclaimed === null) {
+                return $envelope->withReceipt($entry[0]);
+            }
+
+            // A reclaimed delivery was left unsettled by a worker that stopped: each such stop counts as a
+            // failed attempt. Redis counts the deliveries itself (XPENDING), so the count survives every
+            // crash, where the stored envelope only knows the attempts released before.
+            for ($stops = max(1, $reclaimed[2] - 1); $stops > 0; $stops--) {
+                $envelope = $envelope->withNextAttempt($now);
+            }
+
+            return $envelope->withReceipt($entry[0]);
         } catch (RedisException $exception) {
             throw QueueException::transport($exception);
         } finally {
@@ -257,57 +264,6 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
-     * The oldest delivery left unsettled longer than the claim idle time, now
-     * claimed by this consumer.
-     *
-     * @return array{string, string}|null The entry id and its envelope.
-     *
-     * @throws RedisException
-     * @throws QueueException When Redis refuses the claim.
-     */
-    private function reclaim(Redis $redis, string $stream): ?array
-    {
-        // One XAUTOCLAIM scans at most COUNT x 10 pending entries (Redis 7), so
-        // deliveries still held at the head of the pending list would hide an
-        // abandoned one behind them: the scan goes on from the returned cursor
-        // until it claims an entry or comes back to 0-0.
-        $cursor = '0-0';
-        do {
-            // phpredis answers untyped: the reply is kept in a one-element list and
-            // narrowed in place, never bound on its own.
-            $claimed = [$redis->xAutoClaim(
-                $stream,
-                $this->options->group,
-                $this->options->consumer,
-                $this->options->claimIdleMs,
-                $cursor,
-                1,
-            )];
-            if ($claimed[0] === false) {
-                if (!str_contains((string) $redis->getLastError(), 'NOGROUP')) {
-                    throw QueueException::refused($redis);
-                }
-
-                // No group yet: read() creates it.
-                $redis->clearLastError();
-
-                return null;
-            }
-
-            if (!is_array($claimed[0]) || !array_key_exists(0, $claimed[0]) || !is_string($claimed[0][0])) {
-                return null;
-            }
-
-            $cursor = $claimed[0][0];
-            $entry = array_key_exists(1, $claimed[0]) && is_array($claimed[0][1])
-                ? self::firstEntry($claimed[0][1])
-                : null;
-        } while ($entry === null && $cursor !== '0-0');
-
-        return $entry;
-    }
-
-    /**
      * A new entry for this consumer, waiting up to `$timeoutMs` milliseconds;
      * the consumer group is created on first use, from the start of the stream.
      *
@@ -344,7 +300,7 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
             return null;
         }
 
-        return self::firstEntry($result[0][$stream]);
+        return StreamReply::firstEntry($result[0][$stream]);
     }
 
     /**
@@ -414,27 +370,6 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
             'queue' => $queue,
             'reason' => $why->reason->value,
         ]);
-    }
-
-    /**
-     * The id and the envelope of the first entry of a stream reply
-     * (`[id => ['envelope' => json]]`).
-     *
-     * @return array{string, string}|null
-     */
-    private static function firstEntry(array $entries): ?array
-    {
-        $id = array_key_first($entries);
-        if (!is_string($id)) {
-            return null;
-        }
-
-        $fields = [$entries[$id] ?? null];
-        if (!is_array($fields[0]) || !array_key_exists('envelope', $fields[0]) || !is_string($fields[0]['envelope'])) {
-            return null;
-        }
-
-        return [$id, $fields[0]['envelope']];
     }
 
     /**
