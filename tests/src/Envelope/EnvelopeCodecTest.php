@@ -333,6 +333,29 @@ final class EnvelopeCodecTest extends TestCase
         static::assertEquals($instant, EnvelopeCodec::instant(1_791_622_800_250));
     }
 
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function millisecondsAroundTheEpoch(): iterable
+    {
+        foreach ([-1_500, -1_000, -999, -500, -1, 0, 1, 500, 999, 1_000, 1_500] as $milliseconds) {
+            yield (string) $milliseconds => [$milliseconds];
+        }
+    }
+
+    /**
+     * M-api-async-05: milliseconds() inverts instant() on both sides of the epoch; `format('Uv')` glued the floored
+     * seconds to the millisecond field, so an instant before the epoch came out 1000 ms too low.
+     */
+    #[DataProvider('millisecondsAroundTheEpoch')]
+    public function testMillisecondsInvertsInstantOnBothSidesOfTheEpoch(int $milliseconds): void
+    {
+        $instant = EnvelopeCodec::instant($milliseconds);
+
+        static::assertNotNull($instant);
+        static::assertSame($milliseconds, EnvelopeCodec::milliseconds($instant));
+    }
+
     private static function codec(): EnvelopeCodec
     {
         return new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class]);

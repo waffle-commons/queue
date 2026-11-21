@@ -220,7 +220,9 @@ final readonly class EnvelopeCodec
      */
     public static function milliseconds(DateTimeImmutable $instant): int
     {
-        return (int) $instant->format('Uv');
+        // The seconds times 1000 plus the millisecond field: `format('Uv')` glued the floored seconds to the
+        // milliseconds as text, 1000 ms too low before the epoch (M-api-async-05).
+        return ($instant->getTimestamp() * 1000) + (int) $instant->format('v');
     }
 
     /**

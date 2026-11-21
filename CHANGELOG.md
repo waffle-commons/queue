@@ -45,6 +45,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 
+### Fixed
+- M-api-async-05 (LOW, S): `EnvelopeCodec::milliseconds()` inverts `instant()` before the epoch too (it was 1000 ms low there).
+
 ## [0.1.0-beta7] — 2026-11
 
 **Theme: first release — background jobs on Redis Streams (QUEUE-02).**
