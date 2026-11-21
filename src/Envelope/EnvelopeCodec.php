@@ -43,8 +43,12 @@ use function strlen;
  */
 final readonly class EnvelopeCodec
 {
-    /** A PHP class name, namespaced or not. */
-    private const string CLASS_NAME = '/^\\\\?[A-Za-z_\\x80-\\xff][A-Za-z0-9_\\x80-\\xff]*(\\\\[A-Za-z_\\x80-\\xff][A-Za-z0-9_\\x80-\\xff]*)*$/D';
+    /**
+     * An ASCII PHP class name, namespaced or not. PHP also allows bytes above 0x7f,
+     * but a reported type keeps to ASCII, so no control or bidirectional character
+     * reaches a log.
+     */
+    private const string CLASS_NAME = '/^\\\\?[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D';
 
     /**
      * @param list<class-string<MessageInterface>> $messages The message classes it rebuilds (those a handler handles).
@@ -195,8 +199,8 @@ final readonly class EnvelopeCodec
     }
 
     /**
-     * The type an entry names, as it may be logged and stored: a class name of at
-     * most 255 characters, else null. The entry comes from the queue, so its type
+     * The type an entry names, as it may be logged and stored: an ASCII class name
+     * of at most 255 characters, else null. The entry comes from the queue, so its type
      * is untrusted: an unbounded or multi-line value must not reach a log.
      */
     private static function reported(?string $type): ?string

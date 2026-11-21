@@ -17,7 +17,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 
 ### Added
 - `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
-- `EnvelopeCodec::read()` returns the envelope or an `Envelope\Unreadable` with its `Enum\UnreadableReason`; `decode()` is unchanged. A payload that is not JSON reads as `malformed`; the `type` it reports is the class the entry names only when it is a class name of at most 255 characters.
+- `EnvelopeCodec::read()` returns the envelope or an `Envelope\Unreadable` with its `Enum\UnreadableReason`; `decode()` is unchanged. A payload that is not JSON reads as `malformed`; the `type` it reports is the class the entry names only when it is an ASCII class name of at most 255 characters.
 - `StreamsHealthCheck`'s optional last parameter, `$timeoutSeconds` (0.5 s by default).
 
 ### Changed

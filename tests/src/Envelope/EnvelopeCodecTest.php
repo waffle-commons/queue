@@ -152,6 +152,13 @@ final class EnvelopeCodecTest extends TestCase
             null,
             null,
         ];
+        yield 'a forged type is not reported: a bidirectional override' => [
+            self::json([...$valid, 'type' => "App\\\u{202E}Evil"]),
+            UnreadableReason::NotAllowed,
+            null,
+            null,
+            null,
+        ];
         yield 'a forged type is not reported: too long' => [
             self::json([...$valid, 'type' => 'App\\' . str_repeat('A', 300)]),
             UnreadableReason::NotAllowed,
