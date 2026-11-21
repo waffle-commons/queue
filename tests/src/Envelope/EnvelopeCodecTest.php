@@ -138,6 +138,27 @@ final class EnvelopeCodecTest extends TestCase
             null,
             null,
         ];
+        yield 'a payload that is not JSON' => [
+            self::json([...$valid, 'payload' => '{oops']),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'a forged type is not reported: a line break' => [
+            self::json([...$valid, 'type' => "App\\Evil\ninjected"]),
+            UnreadableReason::NotAllowed,
+            null,
+            null,
+            null,
+        ];
+        yield 'a forged type is not reported: too long' => [
+            self::json([...$valid, 'type' => 'App\\' . str_repeat('A', 300)]),
+            UnreadableReason::NotAllowed,
+            null,
+            null,
+            null,
+        ];
         yield 'a payload the message fails on unexpectedly' => [
             self::json([...$valid, 'payload' => '{"invoiceId":"crash"}']),
             UnreadableReason::Failed,

@@ -24,7 +24,10 @@ use function is_int;
 use function is_string;
 use function json_decode;
 use function json_encode;
+use function json_validate;
+use function preg_match;
 use function sprintf;
+use function strlen;
 
 /**
  * Writes an envelope as JSON for a queue, and reads it back ([QUEUE-02]).
@@ -40,6 +43,9 @@ use function sprintf;
  */
 final readonly class EnvelopeCodec
 {
+    /** A PHP class name, namespaced or not. */
+    private const string CLASS_NAME = '/^\\\\?[A-Za-z_\\x80-\\xff][A-Za-z0-9_\\x80-\\xff]*(\\\\[A-Za-z_\\x80-\\xff][A-Za-z0-9_\\x80-\\xff]*)*$/D';
+
     /**
      * @param list<class-string<MessageInterface>> $messages The message classes it rebuilds (those a handler handles).
      */
@@ -113,7 +119,11 @@ final readonly class EnvelopeCodec
             || $availableAt === null
             || $trace === null
         ) {
-            return new Unreadable(UnreadableReason::Malformed, $type);
+            return new Unreadable(UnreadableReason::Malformed, self::reported($type));
+        }
+
+        if (!json_validate($payload)) {
+            return new Unreadable(UnreadableReason::Malformed, self::reported($type));
         }
 
         $message = $this->rebuild($type, $payload);
@@ -123,13 +133,13 @@ final readonly class EnvelopeCodec
 
         $instant = self::instant($availableAt);
         if ($instant === null) {
-            return new Unreadable(UnreadableReason::Malformed, $type);
+            return new Unreadable(UnreadableReason::Malformed, self::reported($type));
         }
 
         try {
             return new Envelope($id, $message, $queue, $instant, $attempts, $trace);
         } catch (InvalidArgumentException) {
-            return new Unreadable(UnreadableReason::Malformed, $type);
+            return new Unreadable(UnreadableReason::Malformed, self::reported($type));
         }
     }
 
@@ -167,16 +177,31 @@ final readonly class EnvelopeCodec
                 return $this->serializer->deserialize($payload, $class);
             } catch (ValidationExceptionInterface) {
                 // The message refused its payload: the reason is enough, and its message may quote the payload.
-                return new Unreadable(UnreadableReason::Rejected, $type);
+                return new Unreadable(UnreadableReason::Rejected, self::reported($type));
             } catch (Throwable $failure) {
                 // A queue is an input channel: whatever a payload makes the message class
                 // throw, the entry is unreadable. It must never stop the worker reading it,
                 // or every worker would stop on it in turn; the cause is reported instead.
-                return new Unreadable(UnreadableReason::Failed, $type, $failure::class, $failure->getMessage());
+                return new Unreadable(
+                    UnreadableReason::Failed,
+                    self::reported($type),
+                    $failure::class,
+                    $failure->getMessage(),
+                );
             }
         }
 
-        return new Unreadable(UnreadableReason::NotAllowed, $type);
+        return new Unreadable(UnreadableReason::NotAllowed, self::reported($type));
+    }
+
+    /**
+     * The type an entry names, as it may be logged and stored: a class name of at
+     * most 255 characters, else null. The entry comes from the queue, so its type
+     * is untrusted: an unbounded or multi-line value must not reach a log.
+     */
+    private static function reported(?string $type): ?string
+    {
+        return $type !== null && strlen($type) <= 255 && preg_match(self::CLASS_NAME, $type) === 1 ? $type : null;
     }
 
     private static function text(array $entry, string $key): ?string
