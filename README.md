@@ -47,8 +47,8 @@ classes keep no state between calls.
 |---|---|---|
 | `{prefix}{queue}` | stream, consumer group `waffle` | the messages ready for delivery, and the deliveries in flight |
 | `{prefix}{queue}:delayed` | sorted set, scored by due time | delayed messages and retries waiting for their back-off |
-| `{prefix}{queue}:unreadable` | stream | the entries the codec refused, for inspection, each with `from`, `reason`, `type` and `error` |
-| `{prefix}failed`, `{prefix}failed:order` | hash, sorted set | the dead-letter store |
+| `{prefix}{queue}:unreadable` | stream | the entries the codec refused, for inspection, each with `from`, `reason`, `type` and `error`; the most recent 10 000 (`unreadableMaxLength`) |
+| `{prefix}failed`, `{prefix}failed:order` | hash, sorted set | the dead-letter store, each record kept 14 days by default (`retentionSeconds`) |
 
 `prefix` defaults to `waffle:queue:` (`StreamOptions::DEFAULT_PREFIX`).
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Waffle\Commons\Queue\RedisStreams;
 
+use InvalidArgumentException;
 use JsonException;
 use Psr\Clock\ClockInterface;
 use Redis;
@@ -36,19 +37,48 @@ use function json_encode;
  * first.
  *
  * A message stored again (it failed after being dispatched once more) replaces
- * its earlier record. A record the codec can no longer read — its message class
+ * its earlier record. A record is kept for the retention window (14 days by
+ * default): each store() trims the older ones, in the same atomic script. A record the codec can no longer read — its message class
  * is no longer handled — is left in place and skipped by `list()`, which logs
  * its id and the reason through the optional {@see QueueObservers}.
  */
 final readonly class RedisFailedMessageStore implements FailedMessageStoreInterface
 {
+    /** How long a dead letter is kept: 14 days. */
+    public const int DEFAULT_RETENTION_SECONDS = 1_209_600;
+
+    /**
+     * Stores a record and trims those past the retention window, atomically.
+     * KEYS: the records, the order. ARGV: id, record, failed at (ms), cutoff (ms).
+     */
+    private const string STORE = <<<'LUA'
+        redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+        redis.call('ZADD', KEYS[2], ARGV[3], ARGV[1])
+        local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[4])
+        for _, id in ipairs(expired) do
+            redis.call('HDEL', KEYS[1], id)
+        end
+        redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[4])
+        return #expired
+        LUA;
+
+    /**
+     * @param int $retentionSeconds How long a dead letter is kept; each store() trims the older ones.
+     *
+     * @throws InvalidArgumentException When the retention is not positive.
+     */
     public function __construct(
         private RedisConnectionPoolInterface $pool,
         private EnvelopeCodec $codec,
         private ClockInterface $clock,
         private string $prefix = StreamOptions::DEFAULT_PREFIX,
+        private int $retentionSeconds = self::DEFAULT_RETENTION_SECONDS,
         private QueueObservers $observers = new QueueObservers(),
-    ) {}
+    ) {
+        if ($retentionSeconds < 1) {
+            throw new InvalidArgumentException('The dead-letter retention must be at least 1 second.');
+        }
+    }
 
     /**
      * @throws QueueException When the envelope cannot be encoded or Redis refuses it.
@@ -69,10 +99,20 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         $lease = $this->acquire();
         try {
             $redis = self::client($lease);
-            if (
-                $redis->hSet($this->records(), $envelope->id, $record) === false
-                || $redis->zAdd($this->order(), $failedAt, $envelope->id) === false
-            ) {
+            $stored =
+                $redis->eval(
+                    self::STORE,
+                    [
+                        $this->records(),
+                        $this->order(),
+                        $envelope->id,
+                        $record,
+                        (string) $failedAt,
+                        (string) ($failedAt - ($this->retentionSeconds * 1000)),
+                    ],
+                    2,
+                ) !== false;
+            if (!$stored) {
                 throw QueueException::refused($redis);
             }
         } catch (RedisException $exception) {

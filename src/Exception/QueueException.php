@@ -19,6 +19,15 @@ use function sprintf;
  */
 final class QueueException extends RuntimeException implements QueueExceptionInterface
 {
+    /**
+     * A transport failure while setting an entry aside, without the transport's exception: that exception's
+     * internal frame would hold the whole entry, whatever the queue marks sensitive. Its message is kept.
+     */
+    public static function setAsideTransport(Throwable $failure): self
+    {
+        return new self('The queue transport failed while setting an entry aside: ' . $failure->getMessage());
+    }
+
     public static function transport(Throwable $previous): self
     {
         return new self('The queue transport failed: ' . $previous->getMessage(), 0, $previous);

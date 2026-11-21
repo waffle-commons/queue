@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WaffleTests\Commons\Queue\RedisStreams;
 
 use DateTimeImmutable;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Redis;
 use stdClass;
@@ -106,7 +107,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
             self::codec(),
             new MovableClock(),
             $this->prefix,
-            new QueueObservers($logger),
+            observers: new QueueObservers($logger),
         );
         $store->store(self::envelope('msg-1'), 'readable');
         $evil = (string) json_encode([
@@ -143,6 +144,49 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
         static::assertSame('malformed', $logger->records[1]['context']['reason'] ?? null);
         static::assertSame('missing', $logger->records[2]['context']['reason'] ?? null);
         static::assertStringNotContainsString('s3cret', (string) json_encode($logger->records));
+    }
+
+    /**
+     * A dead letter is kept for the retention window, then trimmed by the next store(): the store never
+     * keeps message contents forever.
+     */
+    public function testADeadLetterPastItsRetentionIsTrimmed(): void
+    {
+        $redis = self::connect();
+        $clock = new MovableClock();
+        $store = new RedisFailedMessageStore(
+            self::pool(),
+            self::codec(),
+            $clock,
+            $this->prefix,
+            retentionSeconds: 3600,
+        );
+        $store->store(self::envelope('msg-1'), 'old');
+        $clock->advance('+30 minutes');
+        $store->store(self::envelope('msg-2'), 'recent');
+        $clock->advance('+31 minutes');
+
+        $store->store(self::envelope('msg-3'), 'new');
+
+        static::assertSame(['recent', 'new'], array_map(static fn($failed): string => $failed->reason, $store->list()));
+        static::assertFalse(
+            $redis->hExists($this->prefix . 'failed', 'msg-1'),
+            'The record goes with its index entry.',
+        );
+        static::assertSame(RedisFailedMessageStore::DEFAULT_RETENTION_SECONDS, 1_209_600);
+    }
+
+    public function testRefusesARetentionThatIsNotPositive(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        new RedisFailedMessageStore(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            $this->prefix,
+            retentionSeconds: 0,
+        );
     }
 
     public function testAMessageThatCannotBeEncodedIsNotStored(): void

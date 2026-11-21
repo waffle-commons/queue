@@ -17,6 +17,8 @@ use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
+use Waffle\Commons\Queue\RedisStreams\StreamOptions;
+use WaffleTests\Commons\Queue\Fixture\FailingXAddRedis;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
 use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
@@ -303,6 +305,60 @@ final class RedisStreamsQueueTest extends RedisTestCase
             if (is_string($previous)) {
                 ini_set('zend.exception_ignore_args', $previous);
             }
+        }
+    }
+
+    /**
+     * The `:unreadable` stream keeps the most recent set-asides only: it never grows without bound.
+     */
+    public function testTheUnreadableStreamIsCapped(): void
+    {
+        $redis = self::connect();
+        $options = new StreamOptions('worker-1', $this->prefix, unreadableMaxLength: 2);
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $options);
+        for ($i = 1; $i <= 5; $i++) {
+            $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '{oops-' . $i]);
+            static::assertNull($queue->receive('default'));
+        }
+
+        static::assertSame(2, $redis->xLen($this->prefix . 'default:unreadable'));
+        $kept = $redis->xRange($this->prefix . 'default:unreadable', '-', '+');
+        static::assertIsArray($kept);
+        static::assertSame(
+            ['{oops-4', '{oops-5'],
+            array_values(array_map(
+                static fn(array $fields): ?string => is_string($fields['entry'] ?? null) ? $fields['entry'] : null,
+                array_filter($kept, is_array(...)),
+            )),
+        );
+    }
+
+    /**
+     * A transport failure while setting an entry aside is a queue failure that does not chain the transport's
+     * exception, whose internal frame would hold the entry.
+     */
+    public function testATransportFailureWhileSettingAsideKeepsNoEntry(): void
+    {
+        $host = getenv('WAFFLE_TEST_REDIS_HOST');
+        $redis = new FailingXAddRedis();
+        $redis->connect(is_string($host) && $host !== '' ? $host : 'waffle-redis', 6379, 1.5);
+        self::connect()->xAdd($this->prefix . 'default', '*', ['envelope' => '{oops']);
+        $queue = new RedisStreamsQueue(
+            new RedisPool(static fn(): Redis => $redis),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+        );
+
+        try {
+            $queue->receive('default');
+            static::fail('The set-aside did not fail.');
+        } catch (QueueException $exception) {
+            static::assertStringStartsWith(
+                'The queue transport failed while setting an entry aside',
+                $exception->getMessage(),
+            );
+            static::assertNull($exception->getPrevious());
         }
     }
 

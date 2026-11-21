@@ -16,11 +16,13 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B3-02 (MEDIUM, queue).
 - S-B2-07 (LOW, queue).
 - M-api-async-03 (LOW, queue).
+- S-B2-09 (LOW, queue).
 
 ### Added
 - `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
 - `EnvelopeCodec::read()` returns the envelope or an `Envelope\Unreadable` with its `Enum\UnreadableReason`; `decode()` is unchanged. A payload that is not JSON reads as `malformed`; the `type` it reports is the class the entry names only when it is an ASCII class name of at most 255 characters.
 - `StreamsHealthCheck`'s optional last parameter, `$timeoutSeconds` (0.5 s by default).
+- Retention: `StreamOptions`' optional `$unreadableMaxLength` (10 000) caps each `:unreadable` stream; `RedisFailedMessageStore`'s optional `$retentionSeconds` (14 days) keeps each dead letter that long, every `store()` trimming the older ones.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed

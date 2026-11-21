@@ -355,14 +355,29 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         Unreadable $why,
     ): void {
         $stream = $this->options->stream($queue);
-        if ($redis->xAdd($this->options->unreadable($queue), '*', [
-            'entry' => $json,
-            'from' => $entryId,
-            'reason' => $why->reason->value,
-            'type' => $why->type ?? '',
-            'error' => $why->error ?? '',
-        ]) === false || $redis->xAck($stream, $this->options->group, [$entryId]) === false || $redis->xDel($stream, [$entryId]) === false) {
-            throw QueueException::refused($redis);
+        try {
+            // Capped (exact MAXLEN): the stream keeps the most recent set-asides, never every one.
+            if (
+                $redis->xAdd(
+                    $this->options->unreadable($queue),
+                    '*',
+                    [
+                        'entry' => $json,
+                        'from' => $entryId,
+                        'reason' => $why->reason->value,
+                        'type' => $why->type ?? '',
+                        'error' => $why->error ?? '',
+                    ],
+                    $this->options->unreadableMaxLength,
+                ) === false
+                || $redis->xAck($stream, $this->options->group, [$entryId]) === false
+                || $redis->xDel($stream, [$entryId]) === false
+            ) {
+                throw QueueException::refused($redis);
+            }
+        } catch (RedisException $failure) {
+            // Not chained: phpredis's own frame in it holds the entry (see QueueException::setAsideTransport()).
+            throw QueueException::setAsideTransport($failure);
         }
 
         $context = [

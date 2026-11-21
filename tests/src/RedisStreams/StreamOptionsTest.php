@@ -20,6 +20,8 @@ final class StreamOptionsTest extends TestCase
         static::assertSame('host-42', $options->consumer);
         static::assertSame('waffle', $options->group);
         static::assertSame(60_000, $options->claimIdleMs);
+        static::assertSame(StreamOptions::DEFAULT_UNREADABLE_MAX_LENGTH, $options->unreadableMaxLength);
+        static::assertSame(10_000, StreamOptions::DEFAULT_UNREADABLE_MAX_LENGTH);
         static::assertSame(100, $options->promoteBatch);
         static::assertSame('waffle:queue:mail', $options->stream('mail'));
         static::assertSame('waffle:queue:mail:delayed', $options->delayed('mail'));
@@ -35,6 +37,10 @@ final class StreamOptionsTest extends TestCase
         yield 'no prefix' => [['prefix' => ''], 'The stream option "prefix" must not be empty.'];
         yield 'no group' => [['group' => ''], 'The stream option "group" must not be empty.'];
         yield 'no claim idle time' => [['claimIdleMs' => 0], 'The stream option "claimIdleMs" must be at least 1.'];
+        yield 'no room for unreadable entries' => [
+            ['unreadableMaxLength' => 0],
+            'The stream option "unreadableMaxLength" must be at least 1.',
+        ];
         yield 'no promotion batch' => [['promoteBatch' => 0], 'The stream option "promoteBatch" must be at least 1.'];
     }
 

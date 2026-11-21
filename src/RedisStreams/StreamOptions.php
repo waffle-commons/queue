@@ -12,7 +12,8 @@ use InvalidArgumentException;
  * Each queue is one stream (`{prefix}{queue}`) read by one consumer group;
  * delayed messages wait in a sorted set (`{prefix}{queue}:delayed`) until they
  * are due, and entries no allowed message class matches are set aside in
- * `{prefix}{queue}:unreadable`. The consumer name identifies one worker process
+ * `{prefix}{queue}:unreadable`, which keeps the most recent `unreadableMaxLength`
+ * of them. The consumer name identifies one worker process
  * within the group: give each process its own (host name and process id).
  */
 final class StreamOptions
@@ -26,6 +27,9 @@ final class StreamOptions
 
     /** How many due delayed messages one receive moves into the stream. */
     public const int DEFAULT_PROMOTE_BATCH = 100;
+
+    /** How many set-aside entries a queue's `:unreadable` stream keeps, the most recent ones. */
+    public const int DEFAULT_UNREADABLE_MAX_LENGTH = 10_000;
 
     /**
      * @throws InvalidArgumentException When a name is empty or a bound is not positive.
@@ -54,6 +58,11 @@ final class StreamOptions
         public private(set) int $promoteBatch = self::DEFAULT_PROMOTE_BATCH {
             set(int $value) {
                 $this->promoteBatch = self::positive($value, 'promoteBatch');
+            }
+        },
+        public private(set) int $unreadableMaxLength = self::DEFAULT_UNREADABLE_MAX_LENGTH {
+            set(int $value) {
+                $this->unreadableMaxLength = self::positive($value, 'unreadableMaxLength');
             }
         },
     ) {}
