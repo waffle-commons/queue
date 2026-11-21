@@ -22,8 +22,11 @@ use Waffle\Commons\Contracts\Telemetry\NullTextMapPropagator;
 use Waffle\Commons\Contracts\Telemetry\NullTracer;
 use Waffle\Commons\Contracts\Telemetry\TextMapPropagatorInterface;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
+use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
+use Waffle\Commons\Queue\Envelope\Unreadable;
 use Waffle\Commons\Queue\Exception\QueueException;
+use Waffle\Commons\Queue\QueueObservers;
 
 use function array_key_exists;
 use function array_key_first;
@@ -48,7 +51,8 @@ use function str_contains;
  *
  * Messages are encoded by the {@see EnvelopeCodec} (the serializer's JSON, never
  * `serialize()`); an entry it cannot read is set aside in the queue's
- * `:unreadable` stream instead of blocking the queue. The dispatcher records the
+ * `:unreadable` stream instead of blocking the queue, with the reason, and is
+ * logged and counted through the optional {@see QueueObservers}. The dispatcher records the
  * current W3C trace context in the envelope.
  *
  * Connections come from the contracts' Redis pool, leased per operation and
@@ -92,6 +96,7 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         private StreamOptions $options,
         private TracerInterface $tracer = new NullTracer(),
         private TextMapPropagatorInterface $propagator = new NullTextMapPropagator(),
+        private QueueObservers $observers = new QueueObservers(),
     ) {}
 
     /**
@@ -163,9 +168,9 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
                 return null;
             }
 
-            $envelope = $this->codec->decode($entry[1]);
-            if ($envelope === null) {
-                $this->setAside($redis, $queue, $entry[0], $entry[1]);
+            $envelope = $this->codec->read($entry[1]);
+            if ($envelope instanceof Unreadable) {
+                $this->setAside($redis, $queue, $entry[0], $entry[1], $envelope);
 
                 return null;
             }
@@ -333,20 +338,50 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
-     * Moves an entry no allowed message class matches out of the way, to the
-     * queue's `:unreadable` stream, and settles it.
+     * Moves an entry the codec refused out of the way, to the queue's
+     * `:unreadable` stream with the reason, settles it, and reports it: a log
+     * line (warning, or error for a class no handler allows and an unexpected
+     * failure) and a counter. Neither carries the payload.
      *
      * @throws RedisException
      * @throws QueueException When Redis refuses a command.
      */
-    private function setAside(Redis $redis, string $queue, string $entryId, string $json): void
+    private function setAside(Redis $redis, string $queue, string $entryId, string $json, Unreadable $why): void
     {
         $stream = $this->options->stream($queue);
         if ($redis->xAdd($this->options->unreadable($queue), '*', [
             'entry' => $json,
+            'from' => $entryId,
+            'reason' => $why->reason->value,
+            'type' => $why->type ?? '',
+            'error' => $why->error ?? '',
         ]) === false || $redis->xAck($stream, $this->options->group, [$entryId]) === false || $redis->xDel($stream, [$entryId]) === false) {
             throw QueueException::refused($redis);
         }
+
+        $context = [
+            'queue' => $queue,
+            'entry' => $entryId,
+            'type' => $why->type,
+            'reason' => $why->reason->value,
+            // The exception's class, never its message: a message class may quote its input in one.
+            'error' => $why->error,
+        ];
+        $message = 'Queue entry set aside as unreadable ({reason}).';
+        match ($why->reason) {
+            UnreadableReason::NotAllowed, UnreadableReason::Failed => $this->observers->logger->error(
+                $message,
+                $context,
+            ),
+            UnreadableReason::Malformed, UnreadableReason::Rejected => $this->observers->logger->warning(
+                $message,
+                $context,
+            ),
+        };
+        $this->observers->metrics?->increment(QueueObservers::UNREADABLE_METRIC, 1.0, [
+            'queue' => $queue,
+            'reason' => $why->reason->value,
+        ]);
     }
 
     /**

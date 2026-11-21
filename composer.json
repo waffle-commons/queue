@@ -24,7 +24,8 @@
         "php": "^8.5.12",
         "waffle-commons/contracts": "self.version",
         "psr/clock": "^1.0",
-        "ext-redis": "*"
+        "ext-redis": "*",
+        "psr/log": "^3.0"
     },
     "require-dev": {
         "phpunit/phpunit": "^12.5",

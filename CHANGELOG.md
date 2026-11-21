@@ -13,8 +13,15 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-08 (LOW, queue).
 - S-B2-04 (MEDIUM, queue).
 - S-B3-07 (LOW, queue).
+- S-B3-02 (MEDIUM, queue).
+
+### Added
+- `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
+- `EnvelopeCodec::read()` returns the envelope or an `Envelope\Unreadable` with its `Enum\UnreadableReason`; `decode()` is unchanged.
+- `StreamsHealthCheck`'s optional last parameter, `$timeoutSeconds` (0.5 s by default).
 
 ### Changed
+- `psr/log` `^3.0` is now required directly (it came through the contracts before).
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.

@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace WaffleTests\Commons\Queue\Envelope;
 
 use DateTimeImmutable;
+use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Waffle\Commons\Contracts\Queue\Envelope;
+use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
+use Waffle\Commons\Queue\Envelope\Unreadable;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\SendInvoice;
 
 #[CoversClass(EnvelopeCodec::class)]
+#[CoversClass(Unreadable::class)]
 final class EnvelopeCodecTest extends TestCase
 {
     public function testAnEnvelopeSurvivesTheRoundTrip(): void
@@ -87,6 +91,92 @@ final class EnvelopeCodecTest extends TestCase
     public function testAnEntryItCannotTrustReadsAsNothing(string $json): void
     {
         static::assertNull(self::codec()->decode($json));
+        static::assertInstanceOf(Unreadable::class, self::codec()->read($json));
+    }
+
+    /**
+     * @return iterable<string, array{string, UnreadableReason, string|null, string|null, string|null}>
+     */
+    public static function reasons(): iterable
+    {
+        $valid = [
+            'id' => 'msg-1',
+            'type' => SendInvoice::class,
+            'queue' => 'default',
+            'payload' => '{"invoiceId":"inv-42"}',
+            'attempts' => 0,
+            'available_at' => 0,
+            'trace' => [],
+        ];
+
+        yield 'not JSON' => ['{oops', UnreadableReason::Malformed, null, null, null];
+        yield 'a missing field' => [
+            self::json([...$valid, 'id' => '']),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'negative attempts' => [
+            self::json([...$valid, 'attempts' => -1]),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'a class no handler handles' => [
+            self::json([...$valid, 'type' => 'App\\Evil']),
+            UnreadableReason::NotAllowed,
+            'App\\Evil',
+            null,
+            null,
+        ];
+        yield 'a payload the message refuses' => [
+            self::json([...$valid, 'payload' => '{"invoiceId":""}']),
+            UnreadableReason::Rejected,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'a payload the message fails on unexpectedly' => [
+            self::json([...$valid, 'payload' => '{"invoiceId":"crash"}']),
+            UnreadableReason::Failed,
+            SendInvoice::class,
+            DomainException::class,
+            'The invoice numbering service is down.',
+        ];
+    }
+
+    /**
+     * The codec says why it refused an entry, never with the payload: only an unexpected failure (a wiring
+     * error, an engine error) keeps its message, which the code wrote, not the payload.
+     */
+    #[DataProvider('reasons')]
+    public function testSaysWhyItRefusedAnEntry(
+        string $json,
+        UnreadableReason $reason,
+        ?string $type,
+        ?string $error,
+        ?string $detail,
+    ): void {
+        $unreadable = self::codec()->read($json);
+
+        static::assertInstanceOf(Unreadable::class, $unreadable);
+        static::assertSame($reason, $unreadable->reason);
+        static::assertSame($type, $unreadable->type);
+        static::assertSame($error, $unreadable->error);
+        static::assertSame($detail, $unreadable->detail);
+    }
+
+    public function testReadsAnEnvelopeItTrusts(): void
+    {
+        $codec = self::codec();
+        $read = $codec->read($codec->encode(
+            new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0')),
+        ));
+
+        static::assertInstanceOf(Envelope::class, $read);
+        static::assertSame('msg-1', $read->id);
     }
 
     public function testCountsInstantsInMillisecondsSinceTheEpoch(): void

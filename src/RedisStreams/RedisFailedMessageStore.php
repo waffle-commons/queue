@@ -15,8 +15,11 @@ use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Contracts\Queue\FailedMessage;
 use Waffle\Commons\Contracts\Queue\FailedMessageStoreInterface;
 use Waffle\Commons\Contracts\Serializer\Exception\SerializerExceptionInterface;
+use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
+use Waffle\Commons\Queue\Envelope\Unreadable;
 use Waffle\Commons\Queue\Exception\QueueException;
+use Waffle\Commons\Queue\QueueObservers;
 
 use function array_key_exists;
 use function array_keys;
@@ -34,7 +37,8 @@ use function json_encode;
  *
  * A message stored again (it failed after being dispatched once more) replaces
  * its earlier record. A record the codec can no longer read — its message class
- * is no longer handled — is left in place and skipped by `list()`.
+ * is no longer handled — is left in place and skipped by `list()`, which logs
+ * its id and the reason through the optional {@see QueueObservers}.
  */
 final readonly class RedisFailedMessageStore implements FailedMessageStoreInterface
 {
@@ -43,6 +47,7 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         private EnvelopeCodec $codec,
         private ClockInterface $clock,
         private string $prefix = StreamOptions::DEFAULT_PREFIX,
+        private QueueObservers $observers = new QueueObservers(),
     ) {}
 
     /**
@@ -116,14 +121,20 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
 
         $failed = [];
         foreach ($ids as $id) {
-            if (!array_key_exists($id, $records[0]) || !is_string($records[0][$id])) {
+            $message = array_key_exists($id, $records[0]) && is_string($records[0][$id])
+                ? $this->decode($records[0][$id])
+                : 'missing';
+            if ($message instanceof FailedMessage) {
+                $failed[] = $message;
+
                 continue;
             }
 
-            $message = $this->decode($records[0][$id]);
-            if ($message !== null) {
-                $failed[] = $message;
-            }
+            // Skipped, never silently: the id and why, never the record's content.
+            $this->observers->logger->warning('Dead letter skipped: it can no longer be read ({reason}).', [
+                'id' => $id,
+                'reason' => $message,
+            ]);
         }
 
         return $failed;
@@ -158,14 +169,18 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         return $this->prefix . 'failed:order';
     }
 
-    private function decode(string $record): ?FailedMessage
+    /**
+     * The failed message a record holds, or why it cannot be read: `malformed`
+     * for a record that is not one, else the codec's reason for its envelope.
+     */
+    private function decode(string $record): FailedMessage|string
     {
         try {
             // json_decode() returns its result untyped: it is kept in a one-element
             // list and narrowed in place, never bound on its own.
             $decoded = [json_decode($record, true, 4, JSON_THROW_ON_ERROR)];
         } catch (JsonException) {
-            return null;
+            return UnreadableReason::Malformed->value;
         }
 
         if (
@@ -177,13 +192,17 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
             || !array_key_exists('failed_at', $decoded[0])
             || !is_int($decoded[0]['failed_at'])
         ) {
-            return null;
+            return UnreadableReason::Malformed->value;
         }
 
-        $envelope = $this->codec->decode($decoded[0]['envelope']);
+        $envelope = $this->codec->read($decoded[0]['envelope']);
+        if ($envelope instanceof Unreadable) {
+            return $envelope->reason->value;
+        }
+
         $failedAt = EnvelopeCodec::instant($decoded[0]['failed_at']);
-        if ($envelope === null || $failedAt === null) {
-            return null;
+        if ($failedAt === null) {
+            return UnreadableReason::Malformed->value;
         }
 
         return new FailedMessage($envelope, $decoded[0]['reason'], $failedAt);

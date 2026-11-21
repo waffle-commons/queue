@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WaffleTests\Commons\Queue\RedisStreams;
 
 use DateTimeImmutable;
+use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Redis;
 use stdClass;
@@ -14,8 +15,11 @@ use Waffle\Commons\Contracts\Telemetry\TextMapPropagatorInterface;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
+use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
+use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
+use WaffleTests\Commons\Queue\Fixture\RecordingMetrics;
 use WaffleTests\Commons\Queue\Fixture\RedisPool;
 use WaffleTests\Commons\Queue\Fixture\SendInvoice;
 use WaffleTests\Commons\Queue\Fixture\UnhealthyPoolException;
@@ -24,6 +28,7 @@ use WaffleTests\Commons\Queue\RedisTestCase;
 #[CoversClass(RedisStreamsQueue::class)]
 #[CoversClass(QueueException::class)]
 #[CoversClass(EnvelopeCodec::class)]
+#[CoversClass(QueueObservers::class)]
 final class RedisStreamsQueueTest extends RedisTestCase
 {
     public function testADispatchedMessageIsDeliveredOnceThenAcknowledged(): void
@@ -173,6 +178,91 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertNull($queue->receive('default'));
         static::assertEquals(new SendInvoice('inv-1'), $queue->receive('default')?->message);
         static::assertSame(1, $redis->xLen($this->prefix . 'default:unreadable'));
+    }
+
+    /**
+     * A set-aside is never silent: it is logged with the queue, the entry, the type and the reason (never the
+     * payload), counted, and the reason is kept next to the entry in the `:unreadable` stream.
+     */
+    public function testASetAsideIsLoggedCountedAndKeepsItsReason(): void
+    {
+        $redis = self::connect();
+        $logger = new RecordingLogger();
+        $metrics = new RecordingMetrics();
+        $queue = new RedisStreamsQueue(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+            observers: new QueueObservers($logger, $metrics),
+        );
+        $redis->xAdd($this->prefix . 'default', '*', ['envelope' => (string) json_encode([
+            'id' => 'msg-1',
+            'type' => 'App\\Evil',
+            'queue' => 'default',
+            'payload' => '{"token":"s3cret"}',
+            'attempts' => 0,
+            'available_at' => 0,
+            'trace' => [],
+        ])]);
+        $entries = $redis->xRange($this->prefix . 'default', '-', '+');
+        static::assertIsArray($entries);
+        $entryId = array_key_first($entries);
+
+        static::assertNull($queue->receive('default'));
+
+        static::assertCount(1, $logger->records);
+        $record = $logger->records[0] ?? static::fail('The set-aside is logged.');
+        static::assertSame('error', $record['level'], 'A class no handler allows is a wiring or a tampering error.');
+        static::assertSame('default', $record['context']['queue'] ?? null);
+        static::assertSame($entryId, $record['context']['entry'] ?? null);
+        static::assertSame('App\\Evil', $record['context']['type'] ?? null);
+        static::assertSame('not-allowed', $record['context']['reason'] ?? null);
+        static::assertStringNotContainsString('s3cret', (string) json_encode($record), 'The payload is never logged.');
+
+        static::assertSame(
+            [[
+                'name' => QueueObservers::UNREADABLE_METRIC,
+                'value' => 1.0,
+                'labels' => ['queue' => 'default', 'reason' => 'not-allowed'],
+            ]],
+            $metrics->increments,
+        );
+
+        $aside = $redis->xRange($this->prefix . 'default:unreadable', '-', '+');
+        static::assertIsArray($aside);
+        $fields = array_values($aside)[0] ?? [];
+        static::assertIsArray($fields);
+        static::assertSame('not-allowed', $fields['reason'] ?? null);
+        static::assertSame($entryId, $fields['from'] ?? null);
+    }
+
+    public function testARefusedPayloadIsAWarningAndAnUnexpectedFailureAnError(): void
+    {
+        $logger = new RecordingLogger();
+        $queue = new RedisStreamsQueue(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            $this->options(),
+            observers: new QueueObservers($logger),
+        );
+        $queue->dispatch(new SendInvoice('crash'));
+        $redis = self::connect();
+        $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '{oops']);
+
+        static::assertNull($queue->receive('default'));
+        static::assertNull($queue->receive('default'));
+
+        static::assertSame(['error', 'warning'], array_column($logger->records, 'level'));
+        static::assertSame('failed', $logger->records[0]['context']['reason'] ?? null);
+        static::assertSame(DomainException::class, $logger->records[0]['context']['error'] ?? null);
+        static::assertArrayNotHasKey(
+            'detail',
+            $logger->records[0]['context'],
+            'An exception message may quote the payload.',
+        );
+        static::assertSame('malformed', $logger->records[1]['context']['reason'] ?? null);
     }
 
     public function testAnEntryWithoutAnEnvelopeFieldIsIgnored(): void

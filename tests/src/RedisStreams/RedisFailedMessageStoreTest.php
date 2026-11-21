@@ -12,9 +12,11 @@ use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Contracts\Queue\MessageInterface;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
+use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\RedisFailedMessageStore;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
+use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
 use WaffleTests\Commons\Queue\Fixture\RedisPool;
 use WaffleTests\Commons\Queue\Fixture\SendInvoice;
 use WaffleTests\Commons\Queue\Fixture\UnhealthyPoolException;
@@ -89,6 +91,58 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
         $redis->zAdd($this->prefix . 'failed:order', 5, 'msg-5');
 
         static::assertSame(['readable'], array_map(static fn($failed): string => $failed->reason, $store->list()));
+    }
+
+    /**
+     * A dead letter list() skips is logged with its id and why (never its content), so a store that hides
+     * records cannot look complete.
+     */
+    public function testLogsEachRecordItSkips(): void
+    {
+        $redis = self::connect();
+        $logger = new RecordingLogger();
+        $store = new RedisFailedMessageStore(
+            self::pool(),
+            self::codec(),
+            new MovableClock(),
+            $this->prefix,
+            new QueueObservers($logger),
+        );
+        $store->store(self::envelope('msg-1'), 'readable');
+        $evil = (string) json_encode([
+            'id' => 'msg-2',
+            'type' => 'App\\Evil',
+            'queue' => 'default',
+            'payload' => '{"token":"s3cret"}',
+            'attempts' => 3,
+            'available_at' => 0,
+            'trace' => [],
+        ]);
+        $redis->hSet(
+            $this->prefix . 'failed',
+            'msg-2',
+            (string) json_encode([
+                'envelope' => $evil,
+                'reason' => 's3cret',
+                'failed_at' => 1,
+            ]),
+        );
+        $redis->zAdd($this->prefix . 'failed:order', 2, 'msg-2');
+        $redis->hSet($this->prefix . 'failed', 'msg-3', 'not json');
+        $redis->zAdd($this->prefix . 'failed:order', 3, 'msg-3');
+        $redis->zAdd($this->prefix . 'failed:order', 4, 'msg-4');
+
+        static::assertCount(1, $store->list());
+
+        static::assertSame(
+            ['msg-2', 'msg-3', 'msg-4'],
+            array_map(static fn(array $record): mixed => $record['context']['id'] ?? null, $logger->records),
+        );
+        static::assertSame(['warning', 'warning', 'warning'], array_column($logger->records, 'level'));
+        static::assertSame('not-allowed', $logger->records[0]['context']['reason'] ?? null);
+        static::assertSame('malformed', $logger->records[1]['context']['reason'] ?? null);
+        static::assertSame('missing', $logger->records[2]['context']['reason'] ?? null);
+        static::assertStringNotContainsString('s3cret', (string) json_encode($logger->records));
     }
 
     public function testAMessageThatCannotBeEncodedIsNotStored(): void

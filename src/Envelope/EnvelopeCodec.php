@@ -9,10 +9,12 @@ use InvalidArgumentException;
 use JsonException;
 use stdClass;
 use Throwable;
+use Waffle\Commons\Contracts\Exception\Validation\ValidationExceptionInterface;
 use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Contracts\Queue\MessageInterface;
 use Waffle\Commons\Contracts\Serializer\DtoSerializerInterface;
 use Waffle\Commons\Contracts\Serializer\Exception\SerializerExceptionInterface;
+use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 
 use function array_key_exists;
 use function array_keys;
@@ -32,8 +34,9 @@ use function sprintf;
  * failed attempts, availability instant (milliseconds) and trace context. Reading
  * rebuilds the message only for an allowed class, through its constructor, so
  * its validation runs again; anything else — malformed JSON, an unknown class, a
- * payload the message refuses — reads as nothing. A queue is an input channel:
- * nothing is ever `unserialize()`d.
+ * payload the message refuses — reads as nothing, with the reason
+ * ({@see Unreadable}). A queue is an input channel: nothing is ever
+ * `unserialize()`d.
  */
 final readonly class EnvelopeCodec
 {
@@ -67,20 +70,30 @@ final readonly class EnvelopeCodec
 
     /**
      * The envelope a queue entry holds, or null when the entry is not one this
-     * codec reads.
+     * codec reads ({@see self::read()} says why).
      */
     public function decode(string $json): ?Envelope
+    {
+        $read = $this->read($json);
+
+        return $read instanceof Envelope ? $read : null;
+    }
+
+    /**
+     * The envelope a queue entry holds, or why the codec refuses it.
+     */
+    public function read(string $json): Envelope|Unreadable
     {
         try {
             // json_decode() returns its result untyped: it is kept in a one-element
             // list and narrowed in place, never bound on its own.
             $decoded = [json_decode($json, true, 16, JSON_THROW_ON_ERROR)];
         } catch (JsonException) {
-            return null;
+            return new Unreadable(UnreadableReason::Malformed);
         }
 
         if (!is_array($decoded[0])) {
-            return null;
+            return new Unreadable(UnreadableReason::Malformed);
         }
 
         $entry = $decoded[0];
@@ -100,19 +113,23 @@ final readonly class EnvelopeCodec
             || $availableAt === null
             || $trace === null
         ) {
-            return null;
+            return new Unreadable(UnreadableReason::Malformed, $type);
         }
 
         $message = $this->rebuild($type, $payload);
+        if ($message instanceof Unreadable) {
+            return $message;
+        }
+
         $instant = self::instant($availableAt);
-        if ($message === null || $instant === null) {
-            return null;
+        if ($instant === null) {
+            return new Unreadable(UnreadableReason::Malformed, $type);
         }
 
         try {
             return new Envelope($id, $message, $queue, $instant, $attempts, $trace);
         } catch (InvalidArgumentException) {
-            return null;
+            return new Unreadable(UnreadableReason::Malformed, $type);
         }
     }
 
@@ -139,7 +156,7 @@ final readonly class EnvelopeCodec
         return $instant === false ? null : $instant;
     }
 
-    private function rebuild(string $type, string $payload): ?MessageInterface
+    private function rebuild(string $type, string $payload): MessageInterface|Unreadable
     {
         foreach ($this->messages as $class) {
             if ($class !== $type) {
@@ -148,15 +165,18 @@ final readonly class EnvelopeCodec
 
             try {
                 return $this->serializer->deserialize($payload, $class);
-            } catch (Throwable) {
+            } catch (ValidationExceptionInterface) {
+                // The message refused its payload: the reason is enough, and its message may quote the payload.
+                return new Unreadable(UnreadableReason::Rejected, $type);
+            } catch (Throwable $failure) {
                 // A queue is an input channel: whatever a payload makes the message class
-                // throw, validation error or not, the entry is unreadable. It must never
-                // stop the worker reading it, or every worker would stop on it in turn.
-                return null;
+                // throw, the entry is unreadable. It must never stop the worker reading it,
+                // or every worker would stop on it in turn; the cause is reported instead.
+                return new Unreadable(UnreadableReason::Failed, $type, $failure::class, $failure->getMessage());
             }
         }
 
-        return null;
+        return new Unreadable(UnreadableReason::NotAllowed, $type);
     }
 
     private static function text(array $entry, string $key): ?string
