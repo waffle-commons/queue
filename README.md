@@ -106,6 +106,12 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
   producer and worker). Each envelope then carries an HMAC-SHA256 of its fields, and an entry without a valid one (written
   straight into Redis, or altered there) is set aside as `tampered` before any message is built. Without a key, nothing
   is signed or checked: anyone who can write to the Redis keyspace can enqueue an allowed message with chosen data.
+  What signing does not do: it does not stop a replay (a genuine envelope written again runs its handler again, and an
+  older copy carries its older attempt count: de-duplicate on `$envelope->id`), it does not enforce `available_at`
+  against the delayed set's score (a writer can promote a delayed message early), and a dead letter's `reason` and
+  failure time are not signed. Changing the key turns every envelope signed with the old one (in flight, delayed, dead
+  letters) into `tampered`: their entries stay in the `:unreadable` stream (its most recent 10 000), so drain the
+  queues before a rotation, or re-add those entries from a worker that still has the old key.
 - **Give the driver a `QueueObservers`** (a PSR-3 logger, a metrics registry) to see each set-aside: it is logged
   with its reason, never its payload, and counted as `waffle_queue_unreadable_total{queue,reason}`.
 - **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** Each multi-key write is one script:

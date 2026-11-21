@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use Waffle\Commons\Queue\Envelope\EnvelopeSigner;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
 
+use function print_r;
 use function str_repeat;
 use function strlen;
 
@@ -43,6 +44,14 @@ final class EnvelopeSignerTest extends TestCase
     public function testFieldsThatCannotBeEncodedNeverVerify(): void
     {
         static::assertFalse(new EnvelopeSigner(self::KEY)->verifies(["\xB1\x31"], str_repeat('0', 64)));
+    }
+
+    public function testADumpNeverShowsTheKey(): void
+    {
+        $signer = new EnvelopeSigner(self::KEY);
+
+        static::assertStringNotContainsString(self::KEY, print_r($signer, true));
+        static::assertStringContainsString('[redacted]', print_r($signer, true));
     }
 
     public function testRefusesAKeyShorterThan32Bytes(): void

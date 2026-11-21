@@ -41,6 +41,16 @@ final readonly class EnvelopeSigner
     }
 
     /**
+     * What var_dump() and print_r() show: never the key (a dump of the codec or of a trace holding it included).
+     *
+     * @return array{key: string}
+     */
+    public function __debugInfo(): array
+    {
+        return ['key' => '[redacted]'];
+    }
+
+    /**
      * @param list<int|string|array<string, string>> $fields
      *
      * @throws JsonException When the fields cannot be encoded.
