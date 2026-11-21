@@ -15,6 +15,7 @@ use Waffle\Commons\Contracts\Queue\MessageInterface;
 use Waffle\Commons\Contracts\Serializer\DtoSerializerInterface;
 use Waffle\Commons\Contracts\Serializer\Exception\SerializerExceptionInterface;
 use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
+use Waffle\Commons\Queue\Exception\QueueException;
 
 use function array_key_exists;
 use function array_keys;
@@ -50,26 +51,56 @@ final readonly class EnvelopeCodec
      */
     private const string CLASS_NAME = '/^\\\\?[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D';
 
+    /** The serializer's own default body limit (its JsonCodec::DEFAULT_MAX_BYTES). */
+    public const int DEFAULT_MAX_PAYLOAD_BYTES = 1_048_576;
+
+    /** The serializer's own default nesting limit (its JsonCodec::DEFAULT_MAX_DEPTH). */
+    public const int DEFAULT_MAX_PAYLOAD_DEPTH = 64;
+
     /**
-     * @param list<class-string<MessageInterface>> $messages The message classes it rebuilds (those a handler handles).
+     * Give the codec the limits the consumer's serializer decodes with, so a
+     * message it would refuse is refused at dispatch, where the producer sees
+     * the error, rather than set aside on its first delivery.
+     *
+     * @param list<class-string<MessageInterface>> $messages        The message classes it rebuilds (those a handler handles).
+     * @param int                                  $maxPayloadBytes The longest payload encoded, in bytes.
+     * @param int                                  $maxPayloadDepth The deepest payload nesting encoded.
+     *
+     * @throws InvalidArgumentException When a limit is not positive.
      */
     public function __construct(
         private DtoSerializerInterface $serializer,
         private array $messages,
-    ) {}
+        private int $maxPayloadBytes = self::DEFAULT_MAX_PAYLOAD_BYTES,
+        private int $maxPayloadDepth = self::DEFAULT_MAX_PAYLOAD_DEPTH,
+    ) {
+        if ($maxPayloadBytes < 1 || $maxPayloadDepth < 1) {
+            throw new InvalidArgumentException('The payload limits of an envelope codec must be positive.');
+        }
+    }
 
     /**
      * @throws SerializerExceptionInterface When the message is not a DTO the serializer handles.
      * @throws JsonException                When the envelope cannot be encoded.
+     * @throws QueueException               When the payload is longer or deeper than the consumer decodes.
      */
     public function encode(Envelope $envelope): string
     {
+        $payload = $this->serializer->serialize($envelope->message);
+        if (strlen($payload) > $this->maxPayloadBytes) {
+            throw QueueException::outOfBounds($envelope, sprintf('longer than %d bytes', $this->maxPayloadBytes));
+        }
+
+        if (!json_validate($payload, $this->maxPayloadDepth)) {
+            throw QueueException::outOfBounds($envelope, sprintf('nested deeper than %d', $this->maxPayloadDepth));
+        }
+
         return json_encode(
             [
                 'id' => $envelope->id,
                 'type' => $envelope->message::class,
                 'queue' => $envelope->queue,
-                'payload' => $this->serializer->serialize($envelope->message),
+                'payload' => $payload,
                 'attempts' => $envelope->attempts,
                 'available_at' => self::milliseconds($envelope->availableAt),
                 'trace' => $envelope->traceContext === [] ? new stdClass() : $envelope->traceContext,

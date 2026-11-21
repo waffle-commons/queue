@@ -47,6 +47,18 @@ final class QueueException extends RuntimeException implements QueueExceptionInt
         return new self(sprintf('Message "%s" has no receipt: it was not received from this queue.', $envelope->id));
     }
 
+    /**
+     * A message whose payload the consumer's serializer would refuse: it is refused at dispatch instead.
+     */
+    public static function outOfBounds(Envelope $envelope, string $why): self
+    {
+        return new self(sprintf(
+            'Message "%s" cannot be dispatched: its payload is %s, which the consumer would refuse.',
+            $envelope->id,
+            $why,
+        ));
+    }
+
     public static function unencodable(Envelope $envelope, Throwable $previous): self
     {
         return new self(

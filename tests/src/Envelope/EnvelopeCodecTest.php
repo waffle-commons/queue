@@ -6,12 +6,14 @@ namespace WaffleTests\Commons\Queue\Envelope;
 
 use DateTimeImmutable;
 use DomainException;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Envelope\Unreadable;
+use Waffle\Commons\Queue\Exception\QueueException;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\SendInvoice;
@@ -205,6 +207,63 @@ final class EnvelopeCodecTest extends TestCase
 
         static::assertInstanceOf(Envelope::class, $read);
         static::assertSame('msg-1', $read->id);
+    }
+
+    /**
+     * A payload the consumer's serializer would refuse (longer than its byte limit or nested deeper than its
+     * depth limit) is refused at encode, so the producer gets the error instead of a set-aside later.
+     *
+     * @return iterable<string, array{EnvelopeCodec, string}>
+     */
+    public static function boundsAPayloadExceeds(): iterable
+    {
+        // `{"invoiceId":"inv-42"}` is 22 bytes and nests 2 deep.
+        yield 'longer than the byte limit' => [
+            new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], maxPayloadBytes: 21),
+            'longer than 21 bytes',
+        ];
+        yield 'deeper than the depth limit' => [
+            new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], maxPayloadDepth: 1),
+            'nested deeper than 1',
+        ];
+    }
+
+    #[DataProvider('boundsAPayloadExceeds')]
+    public function testRefusesAtEncodeAPayloadTheConsumerWouldRefuse(EnvelopeCodec $codec, string $reason): void
+    {
+        $envelope = new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0'));
+
+        try {
+            $codec->encode($envelope);
+            static::fail('The payload was accepted.');
+        } catch (QueueException $exception) {
+            static::assertStringContainsString('msg-1', $exception->getMessage());
+            static::assertStringContainsString($reason, $exception->getMessage());
+        }
+    }
+
+    public function testAPayloadAtTheLimitsIsAccepted(): void
+    {
+        $codec = new EnvelopeCodec(
+            new InvoiceSerializer(),
+            [SendInvoice::class],
+            maxPayloadBytes: 22,
+            maxPayloadDepth: 2,
+        );
+
+        static::assertNotSame(
+            '',
+            $codec->encode(new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0'))),
+        );
+        static::assertSame(EnvelopeCodec::DEFAULT_MAX_PAYLOAD_BYTES, 1_048_576);
+        static::assertSame(EnvelopeCodec::DEFAULT_MAX_PAYLOAD_DEPTH, 64);
+    }
+
+    public function testRefusesALimitThatIsNotPositive(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], maxPayloadDepth: 0);
     }
 
     public function testCountsInstantsInMillisecondsSinceTheEpoch(): void

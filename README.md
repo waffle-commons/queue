@@ -95,9 +95,11 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
 - **Keep handlers shorter than `claimIdleMs`** (60 s by default). A delivery still running after that is reclaimed
   by another worker and delivered a second time.
 - **Deploy the handlers before the code that dispatches a new message class.** A worker that does not know the class
-  sets the entry aside as unreadable instead of handling it. Give the driver a `QueueObservers` (a PSR-3 logger, a
-  metrics registry) to see each set-aside: it is logged with its reason, never its payload, and counted as
-  `waffle_queue_unreadable_total{queue,reason}`.
+  sets the entry aside as unreadable instead of handling it.
+- **Bound the payload as the consumer does.** `EnvelopeCodec` refuses at dispatch a payload longer than 1 MiB or
+  nested deeper than 64 (the serializer's `JsonCodec` defaults); give it the consumer's limits if they differ.
+- **Give the driver a `QueueObservers`** (a PSR-3 logger, a metrics registry) to see each set-aside: it is logged
+  with its reason, never its payload, and counted as `waffle_queue_unreadable_total{queue,reason}`.
 - **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** The release script writes the stream and
   the delayed set in one call; in a cluster, the two keys would have to share a hash slot.
 

@@ -17,6 +17,7 @@ use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
+use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
 use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
 use WaffleTests\Commons\Queue\Fixture\RecordingMetrics;
@@ -323,6 +324,21 @@ final class RedisStreamsQueueTest extends RedisTestCase
 
         $this->expectException(QueueException::class);
         $queue->release($envelope, new DateTimeImmutable());
+    }
+
+    public function testAMessageTooLargeForTheConsumerIsNotDispatched(): void
+    {
+        $codec = new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], maxPayloadBytes: 21);
+        $queue = new RedisStreamsQueue(self::pool(), $codec, new MovableClock(), $this->options());
+
+        try {
+            $queue->dispatch(new SendInvoice('inv-42'));
+            static::fail('The message was dispatched.');
+        } catch (QueueException $exception) {
+            static::assertStringContainsString('longer than 21 bytes', $exception->getMessage());
+        }
+
+        static::assertSame(0, self::connect()->xLen($this->prefix . 'default'), 'Nothing reaches the stream.');
     }
 
     public function testAMessageTheSerializerRefusesIsNotDispatched(): void
