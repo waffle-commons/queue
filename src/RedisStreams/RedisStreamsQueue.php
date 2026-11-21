@@ -75,11 +75,15 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         LUA;
 
     /**
-     * Settles a delivery and queues its next attempt, atomically.
+     * Settles a delivery and queues its next attempt, atomically; returns 0, queueing nothing, when the delivery
+     * was already settled elsewhere.
      * KEYS: the stream, the delayed set. ARGV: group, entry id, envelope, available at (ms), now (ms).
      */
     private const string RELEASE = <<<'LUA'
-        redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+        -- Already settled elsewhere (another worker reclaimed and settled it): queue nothing.
+        if redis.call('XACK', KEYS[1], ARGV[1], ARGV[2]) == 0 then
+            return 0
+        end
         redis.call('XDEL', KEYS[1], ARGV[2])
         if tonumber(ARGV[4]) > tonumber(ARGV[5]) then
             redis.call('ZADD', KEYS[2], ARGV[4], ARGV[3])
@@ -232,10 +236,19 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         $lease = $this->acquire();
         try {
             $redis = self::client($lease);
-            if (
-                $redis->xAck($stream, $this->options->group, [$receipt]) === false
-                || $redis->xDel($stream, [$receipt]) === false
-            ) {
+            $acked = $redis->xAck($stream, $this->options->group, [$receipt]);
+            if ($acked === false) {
+                throw QueueException::refused($redis);
+            }
+
+            if ($acked === 0) {
+                // Another worker reclaimed and settled it while this one held it longer than the claim idle time.
+                $this->alreadySettled($envelope, 'acknowledge');
+
+                return;
+            }
+
+            if ($redis->xDel($stream, [$receipt]) === false) {
                 throw QueueException::refused($redis);
             }
         } catch (RedisException $exception) {
@@ -258,28 +271,46 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
         $lease = $this->acquire();
         try {
             $redis = self::client($lease);
-            $released =
-                $redis->eval(
-                    self::RELEASE,
-                    [
-                        $this->options->stream($envelope->queue),
-                        $this->options->delayed($envelope->queue),
-                        $this->options->group,
-                        $receipt,
-                        $json,
-                        (string) EnvelopeCodec::milliseconds($availableAt),
-                        (string) EnvelopeCodec::milliseconds($this->clock->now()),
-                    ],
-                    2,
-                ) !== false;
-            if (!$released) {
+            $released = [$redis->eval(
+                self::RELEASE,
+                [
+                    $this->options->stream($envelope->queue),
+                    $this->options->delayed($envelope->queue),
+                    $this->options->group,
+                    $receipt,
+                    $json,
+                    (string) EnvelopeCodec::milliseconds($availableAt),
+                    (string) EnvelopeCodec::milliseconds($this->clock->now()),
+                ],
+                2,
+            )];
+            if ($released[0] === false) {
                 throw QueueException::refused($redis);
+            }
+
+            if ($released[0] === 0) {
+                $this->alreadySettled($envelope, 'release');
             }
         } catch (RedisException $exception) {
             throw QueueException::transport($exception);
         } finally {
             $this->pool->release($lease);
         }
+    }
+
+    /**
+     * A settle that found the delivery already settled elsewhere: the message was handled (or released) by the
+     * worker that reclaimed it, so nothing is done, and it is logged, since it means a handler outlasted the
+     * claim idle time.
+     */
+    private function alreadySettled(Envelope $envelope, string $operation): void
+    {
+        $this->observers->logger->warning('A delivery was already settled by another worker; this {operation} does nothing.', [
+            'operation' => $operation,
+            'queue' => $envelope->queue,
+            'id' => $envelope->id,
+            'entry' => $envelope->receipt,
+        ]);
     }
 
     /**

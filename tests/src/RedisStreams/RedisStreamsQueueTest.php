@@ -199,6 +199,59 @@ final class RedisStreamsQueueTest extends RedisTestCase
     }
 
     /**
+     * A delivery another worker already settled is left alone: a slow first holder that releases it after the
+     * second one acknowledged it re-queues nothing, and its acknowledge is a logged no-op.
+     */
+    public function testSettlingADeliveryAlreadySettledElsewhereChangesNothing(): void
+    {
+        $redis = self::connect();
+        $clock = new MovableClock();
+        $logger = new RecordingLogger();
+        $slow = new RedisStreamsQueue(
+            self::pool(),
+            self::codec(),
+            $clock,
+            $this->options('worker-1'),
+            observers: new QueueObservers($logger),
+        );
+        $fast = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-2', 1));
+        $slow->dispatch(new SendInvoice('inv-1'));
+        $first = $slow->receive('default');
+        static::assertNotNull($first);
+        usleep(5_000);
+        $second = $fast->receive('default');
+        static::assertNotNull($second);
+        $fast->acknowledge($second);
+
+        $slow->release($first, $clock->now());
+        $slow->acknowledge($first);
+
+        static::assertSame(0, $redis->xLen($this->prefix . 'default'), 'Nothing re-queued: the message was handled.');
+        static::assertSame(0, $redis->zCard($this->prefix . 'default:delayed'));
+        static::assertSame(['warning', 'warning'], array_column($logger->records, 'level'));
+        static::assertStringContainsString('already settled', $logger->records[0]['message'] ?? '');
+    }
+
+    public function testADelayedReleaseOfADeliveryAlreadySettledIsNotQueued(): void
+    {
+        $redis = self::connect();
+        $clock = new MovableClock();
+        $slow = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-1'));
+        $fast = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options('worker-2', 1));
+        $slow->dispatch(new SendInvoice('inv-1'));
+        $first = $slow->receive('default');
+        static::assertNotNull($first);
+        usleep(5_000);
+        $second = $fast->receive('default');
+        static::assertNotNull($second);
+        $fast->acknowledge($second);
+
+        $slow->release($first, $clock->now()->modify('+1 minute'));
+
+        static::assertSame(0, $redis->zCard($this->prefix . 'default:delayed'), 'No delayed copy either.');
+    }
+
+    /**
      * Redis 7 scans at most COUNT x 10 pending entries per XAUTOCLAIM call. Ten
      * deliveries a live worker still holds at the head of the pending list must
      * not hide the abandoned delivery behind them.
