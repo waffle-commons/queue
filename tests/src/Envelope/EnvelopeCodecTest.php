@@ -356,6 +356,30 @@ final class EnvelopeCodecTest extends TestCase
         static::assertSame($milliseconds, EnvelopeCodec::milliseconds($instant));
     }
 
+    /**
+     * At the edges of an int, instant() either refuses (null) or gives an instant milliseconds() maps back
+     * exactly: never an instant whose milliseconds() overflows into a TypeError (M-api-async-05's fix-check).
+     */
+    public function testInstantAtTheEdgesOfAnIntRoundTripsOrRefuses(): void
+    {
+        foreach ([
+            PHP_INT_MAX,
+            PHP_INT_MAX - 511,
+            PHP_INT_MIN,
+            PHP_INT_MIN + 1,
+            2 ** 53 + 1,
+            -2 ** 53 - 1,
+        ] as $milliseconds) {
+            $instant = EnvelopeCodec::instant($milliseconds);
+
+            if ($instant !== null) {
+                static::assertSame($milliseconds, EnvelopeCodec::milliseconds($instant), (string) $milliseconds);
+            } else {
+                static::addToAssertionCount(1);
+            }
+        }
+    }
+
     private static function codec(): EnvelopeCodec
     {
         return new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class]);

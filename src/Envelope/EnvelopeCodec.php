@@ -19,7 +19,6 @@ use Waffle\Commons\Queue\Exception\QueueException;
 
 use function array_key_exists;
 use function array_keys;
-use function floor;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -52,6 +51,11 @@ final readonly class EnvelopeCodec
     private const string CLASS_NAME = '/^\\\\?[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D';
 
     /** The most failed attempts an entry may claim: far above any --max-attempts, far below PHP_INT_MAX. */
+    /** The seconds an instant() may stand for: milliseconds() maps any of them back without overflowing an int. */
+    private const int MAX_SECONDS = 9_223_372_036_854_775;
+
+    private const int MIN_SECONDS = -9_223_372_036_854_775;
+
     public const int MAX_ATTEMPTS = 1_000_000;
 
     /** An envelope id as it may reach a log or a console: printable, at most 64 characters. */
@@ -230,12 +234,20 @@ final readonly class EnvelopeCodec
      */
     public static function instant(int $milliseconds): ?DateTimeImmutable
     {
-        $seconds = (int) floor($milliseconds / 1000);
-        $instant = DateTimeImmutable::createFromFormat('U.v', sprintf(
-            '%d.%03d',
-            $seconds,
-            $milliseconds - ($seconds * 1000),
-        ));
+        // Exact integer arithmetic (a float division loses the last digits near the ends of an int), and null where
+        // milliseconds() could not map the instant back without overflowing.
+        $remainder = $milliseconds % 1000;
+        if ($remainder < 0) {
+            $remainder += 1000;
+        }
+
+        // An exact multiple of 1000, so the division is exact (PHP returns an int for it).
+        $seconds = (int) (($milliseconds - $remainder) / 1000);
+        if ($seconds > self::MAX_SECONDS || $seconds < self::MIN_SECONDS) {
+            return null;
+        }
+
+        $instant = DateTimeImmutable::createFromFormat('U.v', sprintf('%d.%03d', $seconds, $remainder));
 
         return $instant === false ? null : $instant;
     }
