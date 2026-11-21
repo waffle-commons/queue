@@ -20,6 +20,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-06 (LOW, queue).
 - S-B2-01 (MEDIUM, queue).
 - S-B2-05 (LOW, queue).
+- S-B1-03 (LOW, queue).
 
 ### Added
 - `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
@@ -29,6 +30,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- The codec reads as `malformed` an entry whose `attempts` exceed `EnvelopeCodec::MAX_ATTEMPTS` (1 000 000) or whose `id` is not printable `[A-Za-z0-9._-]`, at most 64: an entry is untrusted, and such values would overflow or break a log line.
 - An entry without an `envelope` field is set aside with its raw fields (reason `malformed`) and settled, on a read and on a reclaim, instead of staying pending.
 - A reclaimed delivery counts every worker that stopped while holding it, from Redis's own delivery counter (`XPENDING`): a message that kills each worker now reaches the attempt limit instead of coming back for ever.
 - `StreamOptions::QUEUE_NAME_PATTERN` is now the contracts' `QueueDispatcherInterface::QUEUE_NAME_PATTERN`; `failed` stays reserved by this driver.

@@ -51,6 +51,12 @@ final readonly class EnvelopeCodec
      */
     private const string CLASS_NAME = '/^\\\\?[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D';
 
+    /** The most failed attempts an entry may claim: far above any --max-attempts, far below PHP_INT_MAX. */
+    public const int MAX_ATTEMPTS = 1_000_000;
+
+    /** An envelope id as it may reach a log or a console: printable, at most 64 characters. */
+    private const string ID = '/^[A-Za-z0-9._-]{1,64}$/D';
+
     /** The serializer's own default body limit (its JsonCodec::DEFAULT_MAX_BYTES). */
     public const int DEFAULT_MAX_PAYLOAD_BYTES = 1_048_576;
 
@@ -179,6 +185,12 @@ final readonly class EnvelopeCodec
             || $availableAt === null
             || $trace === null
         ) {
+            return new Unreadable(UnreadableReason::Malformed, self::reported($type));
+        }
+
+        // An entry is untrusted: an id that could break a log or console line, or a count of attempts that no
+        // dispatcher writes (and that would overflow on the next attempt), is not an envelope.
+        if (preg_match(self::ID, $id) !== 1 || $attempts > self::MAX_ATTEMPTS) {
             return new Unreadable(UnreadableReason::Malformed, self::reported($type));
         }
 

@@ -168,6 +168,34 @@ final class EnvelopeCodecTest extends TestCase
             null,
             null,
         ];
+        yield 'attempts past the ceiling' => [
+            self::json([...$valid, 'attempts' => EnvelopeCodec::MAX_ATTEMPTS + 1]),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'attempts at PHP_INT_MAX' => [
+            self::json([...$valid, 'attempts' => PHP_INT_MAX]),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'an id with a control character' => [
+            self::json([...$valid, 'id' => "msg\n1"]),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
+        yield 'an id too long' => [
+            self::json([...$valid, 'id' => str_repeat('a', 65)]),
+            UnreadableReason::Malformed,
+            SendInvoice::class,
+            null,
+            null,
+        ];
         yield 'a payload the message fails on unexpectedly' => [
             self::json([...$valid, 'payload' => '{"invoiceId":"crash"}']),
             UnreadableReason::Failed,
@@ -279,6 +307,22 @@ final class EnvelopeCodecTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
 
         new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], maxPayloadDepth: 0);
+    }
+
+    public function testReadsAnEnvelopeAtTheCeilingAndAHexId(): void
+    {
+        $codec = self::codec();
+        $json = self::json([
+            'id' => bin2hex(random_bytes(16)),
+            'type' => SendInvoice::class,
+            'queue' => 'default',
+            'payload' => '{"invoiceId":"inv-42"}',
+            'attempts' => EnvelopeCodec::MAX_ATTEMPTS,
+            'available_at' => 0,
+            'trace' => [],
+        ]);
+
+        static::assertSame(EnvelopeCodec::MAX_ATTEMPTS, $codec->decode($json)?->attempts);
     }
 
     public function testCountsInstantsInMillisecondsSinceTheEpoch(): void
