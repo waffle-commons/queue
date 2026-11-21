@@ -21,7 +21,7 @@ use Waffle\Commons\Queue\RedisStreams\StreamOptions;
  *
  * The probe keeps a read timeout of its own, whatever the leased client was built with: a pool without
  * one (as `queue:work`'s may be) would otherwise let a silent Redis hold `/readyz` for
- * `default_socket_timeout`. The client's setting is restored before the lease goes back to the pool.
+ * `default_socket_timeout`. An equivalent setting is restored before the lease goes back to the pool.
  */
 final readonly class StreamsHealthCheck implements HealthCheckInterface
 {
@@ -57,7 +57,7 @@ final readonly class StreamsHealthCheck implements HealthCheckInterface
 
     #[\Override]
     #[WorkerSafe(
-        reason: 'sets the leased client\'s read timeout for one XLEN and restores the timeout in effect in finally, before the lease goes back; no worker memory is mutated',
+        reason: 'sets the leased client\'s read timeout for one XLEN and restores an equivalent timeout in finally, before the lease goes back; no worker memory is mutated',
     )]
     public function check(): HealthResult
     {
@@ -93,9 +93,10 @@ final readonly class StreamsHealthCheck implements HealthCheckInterface
     }
 
     /**
-     * The timeout a client built without a read timeout runs on. phpredis reports such a client's read timeout
-     * as 0.0, but writing 0.0 back sets a zero timeout and breaks its next read: the probe restores the value
-     * that was in effect instead.
+     * The timeout given back to a client built without a read timeout. phpredis reports such a client's read
+     * timeout as 0.0, but writing 0.0 back sets a zero timeout and breaks its next read: the probe restores
+     * `default_socket_timeout` as it reads now (no timeout when it is not positive). A worker that changes that
+     * setting after the connection was opened gets the new value, where phpredis kept the old one.
      */
     private static function defaultSocketTimeout(): float
     {
