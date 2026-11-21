@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Waffle\Commons\Queue\RedisStreams;
 
 use InvalidArgumentException;
+use Waffle\Commons\Contracts\Queue\QueueDispatcherInterface;
 use Waffle\Commons\Queue\Exception\InvalidQueueNameException;
 
 use function in_array;
@@ -73,8 +74,8 @@ final class StreamOptions
         },
     ) {}
 
-    /** A queue name: letters, digits, `.`, `_` and `-`, at most 200 characters. No `:`, so no name produces another queue's keys. */
-    public const string QUEUE_NAME_PATTERN = '/^[A-Za-z0-9._-]{1,200}$/D';
+    /** A queue name, as the contracts define it: no `:`, so no name produces another queue's keys. */
+    public const string QUEUE_NAME_PATTERN = QueueDispatcherInterface::QUEUE_NAME_PATTERN;
 
     /**
      * The queue names the driver keeps for itself: `failed` is the dead-letter store's hash.

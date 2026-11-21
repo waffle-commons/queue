@@ -27,6 +27,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- `StreamOptions::QUEUE_NAME_PATTERN` is now the contracts' `QueueDispatcherInterface::QUEUE_NAME_PATTERN`; `failed` stays reserved by this driver.
 - **Breaking:** a queue name keeps to letters, digits, `.`, `_` and `-`, at most 200 (`StreamOptions::QUEUE_NAME_PATTERN`), and `failed` is reserved (`RESERVED_QUEUE_NAMES`, the dead-letter store's hash); any other name is an `Exception\InvalidQueueNameException` (an `InvalidArgumentException` and a `QueueExceptionInterface`) from the Redis Streams driver. A beta7 queue named with a `:` (`mail:high`) must be renamed, and its stream drained first. The key layout is unchanged.
 - An entry whose envelope names another queue than the stream it was read from is set aside as `malformed`, instead of being handed out and settled on the other queue's keys.
 - `psr/log` `^3.0` is now required directly (it came through the contracts before).
