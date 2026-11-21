@@ -234,7 +234,7 @@ final class EnvelopeCodecTest extends TestCase
         $envelope = new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0'));
 
         try {
-            $codec->encode($envelope);
+            $codec->encodeForDispatch($envelope);
             static::fail('The payload was accepted.');
         } catch (QueueException $exception) {
             static::assertStringContainsString('msg-1', $exception->getMessage());
@@ -253,10 +253,25 @@ final class EnvelopeCodecTest extends TestCase
 
         static::assertNotSame(
             '',
-            $codec->encode(new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0'))),
+            $codec->encodeForDispatch(
+                new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0')),
+            ),
         );
         static::assertSame(EnvelopeCodec::DEFAULT_MAX_PAYLOAD_BYTES, 1_048_576);
         static::assertSame(EnvelopeCodec::DEFAULT_MAX_PAYLOAD_DEPTH, 64);
+    }
+
+    /**
+     * Re-encoding a message already received is unbounded: a retry or a dead letter of a message that grew
+     * when rebuilt must not throw, or the delivery would stay pending and stop the worker on it again.
+     */
+    #[DataProvider('boundsAPayloadExceeds')]
+    public function testReEncodingAReceivedMessageIsUnbounded(EnvelopeCodec $codec, string $reason): void
+    {
+        static::assertNotSame('', $reason, 'The bound this codec would apply at dispatch.');
+        $envelope = new Envelope('msg-1', new SendInvoice('inv-42'), 'default', new DateTimeImmutable('@0'));
+
+        static::assertEquals(new SendInvoice('inv-42'), $codec->decode($codec->encode($envelope))?->message);
     }
 
     public function testRefusesALimitThatIsNotPositive(): void

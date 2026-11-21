@@ -80,11 +80,15 @@ final readonly class EnvelopeCodec
     }
 
     /**
+     * The envelope as a new message on a queue: the payload is first checked
+     * against the consumer's limits, so the producer gets the error. Use it for
+     * a dispatch; {@see self::encode()} re-encodes a message already received.
+     *
      * @throws SerializerExceptionInterface When the message is not a DTO the serializer handles.
      * @throws JsonException                When the envelope cannot be encoded.
      * @throws QueueException               When the payload is longer or deeper than the consumer decodes.
      */
-    public function encode(Envelope $envelope): string
+    public function encodeForDispatch(Envelope $envelope): string
     {
         $payload = $this->serializer->serialize($envelope->message);
         if (strlen($payload) > $this->maxPayloadBytes) {
@@ -95,6 +99,27 @@ final readonly class EnvelopeCodec
             throw QueueException::outOfBounds($envelope, sprintf('nested deeper than %d', $this->maxPayloadDepth));
         }
 
+        return $this->write($envelope, $payload);
+    }
+
+    /**
+     * The envelope as JSON, unbounded: a retry or a dead letter re-encodes a
+     * message the worker already read, and refusing it there would leave the
+     * delivery pending and stop the worker on it again and again.
+     *
+     * @throws SerializerExceptionInterface When the message is not a DTO the serializer handles.
+     * @throws JsonException                When the envelope cannot be encoded.
+     */
+    public function encode(Envelope $envelope): string
+    {
+        return $this->write($envelope, $this->serializer->serialize($envelope->message));
+    }
+
+    /**
+     * @throws JsonException When the envelope cannot be encoded.
+     */
+    private function write(Envelope $envelope, string $payload): string
+    {
         return json_encode(
             [
                 'id' => $envelope->id,

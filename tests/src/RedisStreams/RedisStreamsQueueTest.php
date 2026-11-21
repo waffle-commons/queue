@@ -341,6 +341,25 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertSame(0, self::connect()->xLen($this->prefix . 'default'), 'Nothing reaches the stream.');
     }
 
+    /**
+     * A message dispatched under one bound and retried by a worker whose codec is tighter (a message that
+     * grew when rebuilt, or limits that changed) is released, not refused: the worker carries on.
+     */
+    public function testARetryIsNotBoundedLikeADispatch(): void
+    {
+        $clock = new MovableClock();
+        $producer = new RedisStreamsQueue(self::pool(), self::codec(), $clock, $this->options());
+        $tight = new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], maxPayloadBytes: 21);
+        $worker = new RedisStreamsQueue(self::pool(), $tight, $clock, $this->options());
+        $producer->dispatch(new SendInvoice('inv-42'));
+        $received = $worker->receive('default');
+        static::assertNotNull($received);
+
+        $worker->release($received, $clock->now());
+
+        static::assertSame(1, $worker->receive('default')?->attempts);
+    }
+
     public function testAMessageTheSerializerRefusesIsNotDispatched(): void
     {
         $queue = new RedisStreamsQueue(

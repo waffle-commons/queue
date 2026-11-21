@@ -112,7 +112,7 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     ): Envelope {
         $now = $this->clock->now();
         $envelope = new Envelope($this->newId(), $message, $queue, $availableAt ?? $now, 0, $this->traceContext());
-        $json = $this->encode($envelope);
+        $json = $this->encode($envelope, forDispatch: true);
 
         $lease = $this->acquire();
         try {
@@ -346,8 +346,14 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
      * @throws RedisException
      * @throws QueueException When Redis refuses a command.
      */
-    private function setAside(Redis $redis, string $queue, string $entryId, string $json, Unreadable $why): void
-    {
+    private function setAside(
+        Redis $redis,
+        string $queue,
+        string $entryId,
+        #[\SensitiveParameter]
+        string $json,
+        Unreadable $why,
+    ): void {
         $stream = $this->options->stream($queue);
         if ($redis->xAdd($this->options->unreadable($queue), '*', [
             'entry' => $json,
@@ -408,10 +414,10 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     /**
      * @throws QueueException
      */
-    private function encode(Envelope $envelope): string
+    private function encode(Envelope $envelope, bool $forDispatch = false): string
     {
         try {
-            return $this->codec->encode($envelope);
+            return $forDispatch ? $this->codec->encodeForDispatch($envelope) : $this->codec->encode($envelope);
         } catch (SerializerExceptionInterface|JsonException $exception) {
             throw QueueException::unencodable($envelope, $exception);
         }
