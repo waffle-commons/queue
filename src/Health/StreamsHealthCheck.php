@@ -57,7 +57,7 @@ final readonly class StreamsHealthCheck implements HealthCheckInterface
 
     #[\Override]
     #[WorkerSafe(
-        reason: 'sets the leased client\'s read timeout for one XLEN and restores it in finally, before the lease goes back; no worker memory is mutated',
+        reason: 'sets the leased client\'s read timeout for one XLEN and restores the timeout in effect in finally, before the lease goes back; no worker memory is mutated',
     )]
     public function check(): HealthResult
     {
@@ -79,7 +79,7 @@ final readonly class StreamsHealthCheck implements HealthCheckInterface
             try {
                 $length = $client->xLen($this->options->stream($this->queue));
             } finally {
-                $client->setOption(Redis::OPT_READ_TIMEOUT, $previous);
+                $client->setOption(Redis::OPT_READ_TIMEOUT, $previous > 0.0 ? $previous : self::defaultSocketTimeout());
             }
 
             return is_int($length)
@@ -90,5 +90,17 @@ final readonly class StreamsHealthCheck implements HealthCheckInterface
         } finally {
             $this->pool->release($lease);
         }
+    }
+
+    /**
+     * The timeout a client built without a read timeout runs on. phpredis reports such a client's read timeout
+     * as 0.0, but writing 0.0 back sets a zero timeout and breaks its next read: the probe restores the value
+     * that was in effect instead.
+     */
+    private static function defaultSocketTimeout(): float
+    {
+        $seconds = filter_var(ini_get('default_socket_timeout'), FILTER_VALIDATE_FLOAT);
+
+        return is_float($seconds) && $seconds > 0.0 ? $seconds : -1.0;
     }
 }

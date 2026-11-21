@@ -75,7 +75,6 @@ final class StreamsHealthCheckTest extends RedisTestCase
         try {
             $redis = new Redis();
             $redis->connect('127.0.0.1', (int) substr($address, (int) strrpos($address, ':') + 1), 1.0);
-            $before = $redis->getOption(Redis::OPT_READ_TIMEOUT);
 
             $started = hrtime(true);
             $result = new StreamsHealthCheck(
@@ -87,9 +86,9 @@ final class StreamsHealthCheckTest extends RedisTestCase
             static::assertSame(HealthStatus::Down, $result->status);
             static::assertLessThan(1_500, $elapsedMs, 'The probe gives up within its own timeout.');
             static::assertSame(
-                $before,
-                $redis->getOption(Redis::OPT_READ_TIMEOUT),
-                'The client gets its read timeout back.',
+                3.0,
+                $redis->getReadTimeout(),
+                'The client gets back the timeout in effect, default_socket_timeout.',
             );
         } finally {
             if (is_string($previous)) {
@@ -98,6 +97,45 @@ final class StreamsHealthCheckTest extends RedisTestCase
 
             fclose($server);
         }
+    }
+
+    /**
+     * A client built without a read timeout (phpredis reports 0.0: `default_socket_timeout` applies) goes
+     * back to the pool still usable. Writing that 0.0 back would set a zero timeout, and the next command
+     * on the pooled client would fail at once.
+     */
+    public function testAClientWithoutAReadTimeoutStaysUsableAfterTheProbe(): void
+    {
+        $redis = self::connect();
+        static::assertSame(0.0, $redis->getReadTimeout());
+
+        $result = new StreamsHealthCheck(
+            new RedisPool(static fn(): Redis => $redis),
+            new StreamOptions('worker-1', $this->prefix),
+        )->check();
+
+        static::assertSame(HealthStatus::Up, $result->status);
+        static::assertTrue($redis->ping(), 'The next command on the pooled client succeeds.');
+        static::assertSame(
+            filter_var(ini_get('default_socket_timeout'), FILTER_VALIDATE_FLOAT),
+            $redis->getReadTimeout(),
+            'The client keeps the timeout it had in effect.',
+        );
+    }
+
+    public function testAClientWithItsOwnReadTimeoutGetsItBack(): void
+    {
+        $redis = self::connect();
+        $redis->setOption(Redis::OPT_READ_TIMEOUT, 2.5);
+
+        $result = new StreamsHealthCheck(
+            new RedisPool(static fn(): Redis => $redis),
+            new StreamOptions('worker-1', $this->prefix),
+        )->check();
+
+        static::assertSame(HealthStatus::Up, $result->status);
+        static::assertSame(2.5, $redis->getReadTimeout());
+        static::assertTrue($redis->ping());
     }
 
     public function testRefusesATimeoutThatIsNotPositive(): void
