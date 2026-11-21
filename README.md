@@ -43,6 +43,10 @@ classes keep no state between calls.
 
 ## 🔑 Redis keys
 
+A queue name keeps to letters, digits, `.`, `_` and `-` (at most 200), and is not `failed`, which the dead-letter
+store uses. Give each application its own prefix ending in `:`, and never a prefix that is the start of another
+(`app:` and `app:mail:`): their keys could meet.
+
 | Key | Type | Holds |
 |---|---|---|
 | `{prefix}{queue}` | stream, consumer group `waffle` | the messages ready for delivery, and the deliveries in flight |

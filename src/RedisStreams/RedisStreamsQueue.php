@@ -25,6 +25,7 @@ use Waffle\Commons\Contracts\Telemetry\TracerInterface;
 use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Envelope\Unreadable;
+use Waffle\Commons\Queue\Exception\InvalidQueueNameException;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 
@@ -101,7 +102,7 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
 
     /**
      * @throws QueueException           When the message cannot be encoded or Redis refuses it.
-     * @throws InvalidArgumentException When `$queue` is empty.
+     * @throws InvalidArgumentException When `$queue` is empty or not a valid queue name ({@see InvalidQueueNameException}).
      * @throws \Random\RandomException  When the platform CSPRNG is unavailable.
      */
     #[\Override]

@@ -146,6 +146,14 @@ final class StreamsHealthCheckTest extends RedisTestCase
         new StreamsHealthCheck(self::pool(), new StreamOptions('worker-1', $this->prefix), timeoutSeconds: 0.0);
     }
 
+    public function testAnInvalidQueueNameIsAConfigurationErrorNotARedisFailure(): void
+    {
+        $result = new StreamsHealthCheck(self::pool(), new StreamOptions('worker-1', $this->prefix), 'failed')->check();
+
+        static::assertSame(HealthStatus::Down, $result->status);
+        static::assertStringStartsWith("The probe's queue name is not a valid one: ", $result->detail);
+    }
+
     public function testNamedQueueAndCriticalByDefault(): void
     {
         $check = new StreamsHealthCheck(self::pool(), new StreamOptions('worker-1', $this->prefix));

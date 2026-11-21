@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace Waffle\Commons\Queue\RedisStreams;
 
 use InvalidArgumentException;
+use Waffle\Commons\Queue\Exception\InvalidQueueNameException;
 
 use function in_array;
-use function mb_substr;
 use function preg_match;
-use function sprintf;
 
 /**
  * Where and how the Redis Streams queue keeps its messages ([QUEUE-02]).
@@ -77,11 +76,15 @@ final class StreamOptions
     /** A queue name: letters, digits, `.`, `_` and `-`, at most 200 characters. No `:`, so no name produces another queue's keys. */
     public const string QUEUE_NAME_PATTERN = '/^[A-Za-z0-9._-]{1,200}$/D';
 
-    /** The queue names the driver keeps for itself: `failed` is the dead-letter store's hash. */
+    /**
+     * The queue names the driver keeps for itself: `failed` is the dead-letter store's hash.
+     *
+     * @var list<string>
+     */
     public const array RESERVED_QUEUE_NAMES = ['failed'];
 
     /**
-     * @throws InvalidArgumentException When the queue name is not a valid one.
+     * @throws InvalidQueueNameException When the queue name is not a valid one.
      */
     public function stream(string $queue): string
     {
@@ -89,7 +92,7 @@ final class StreamOptions
     }
 
     /**
-     * @throws InvalidArgumentException When the queue name is not a valid one.
+     * @throws InvalidQueueNameException When the queue name is not a valid one.
      */
     public function delayed(string $queue): string
     {
@@ -97,7 +100,7 @@ final class StreamOptions
     }
 
     /**
-     * @throws InvalidArgumentException When the queue name is not a valid one.
+     * @throws InvalidQueueNameException When the queue name is not a valid one.
      */
     public function unreadable(string $queue): string
     {
@@ -105,20 +108,16 @@ final class StreamOptions
     }
 
     /**
-     * @throws InvalidArgumentException
+     * @throws InvalidQueueNameException
      */
     private static function queue(string $queue): string
     {
         if (preg_match(self::QUEUE_NAME_PATTERN, $queue) !== 1) {
-            throw new InvalidArgumentException(sprintf('A queue name keeps to letters, digits, ".", "_" and "-" (at most 200), "%s" given.', mb_substr(
-                $queue,
-                0,
-                64,
-            )));
+            throw InvalidQueueNameException::charset($queue);
         }
 
         if (in_array($queue, self::RESERVED_QUEUE_NAMES, true)) {
-            throw new InvalidArgumentException(sprintf('A queue name must not be "%s": it is reserved.', $queue));
+            throw InvalidQueueNameException::reserved($queue);
         }
 
         return $queue;

@@ -7,10 +7,13 @@ namespace WaffleTests\Commons\Queue\RedisStreams;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Waffle\Commons\Contracts\Queue\Exception\QueueExceptionInterface;
+use Waffle\Commons\Queue\Exception\InvalidQueueNameException;
 use Waffle\Commons\Queue\RedisStreams\StreamOptions;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
 
 #[CoversClass(StreamOptions::class)]
+#[CoversClass(InvalidQueueNameException::class)]
 final class StreamOptionsTest extends TestCase
 {
     public function testNamesTheKeysOfAQueue(): void
@@ -70,6 +73,7 @@ final class StreamOptionsTest extends TestCase
         yield 'a space' => ['my queue'];
         yield 'a glob' => ['emails*'];
         yield 'too long' => [str_repeat('q', 201)];
+        yield 'a line break' => ["mail\ninjected"];
         yield 'the dead-letter store\'s hash' => ['failed'];
     }
 
@@ -78,10 +82,17 @@ final class StreamOptionsTest extends TestCase
     {
         $options = new StreamOptions('worker-1');
 
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('A queue name');
-
-        $options->stream($queue);
+        foreach ([$options->stream(...), $options->delayed(...), $options->unreadable(...)] as $key) {
+            try {
+                $key($queue);
+                static::fail('The name was accepted.');
+            } catch (InvalidQueueNameException $exception) {
+                static::assertInstanceOf(InvalidArgumentException::class, $exception);
+                static::assertInstanceOf(QueueExceptionInterface::class, $exception);
+                static::assertStringStartsWith('A queue name', $exception->getMessage());
+                static::assertDoesNotMatchRegularExpression('/[^\x20-\x7E]/', $exception->getMessage());
+            }
+        }
     }
 
     public function testAcceptsAQueueNameOfTheAllowedCharacters(): void

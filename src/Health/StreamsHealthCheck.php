@@ -12,6 +12,7 @@ use Waffle\Commons\Contracts\Data\Connection\RedisConnectionPoolInterface;
 use Waffle\Commons\Contracts\Health\HealthCheckInterface;
 use Waffle\Commons\Contracts\Health\HealthResult;
 use Waffle\Commons\Contracts\Queue\QueueDispatcherInterface;
+use Waffle\Commons\Queue\Exception\InvalidQueueNameException;
 use Waffle\Commons\Queue\RedisStreams\StreamOptions;
 
 /**
@@ -85,6 +86,9 @@ final readonly class StreamsHealthCheck implements HealthCheckInterface
             return is_int($length)
                 ? HealthResult::up($length . ' message(s) waiting')
                 : HealthResult::down('Redis refused XLEN on the queue stream.');
+        } catch (InvalidQueueNameException $e) {
+            // A configuration error, not a Redis failure.
+            return HealthResult::down('The probe\'s queue name is not a valid one: ' . $e->getMessage());
         } catch (Throwable $e) {
             return HealthResult::down('Redis failed on the queue stream: ' . $e->getMessage());
         } finally {
