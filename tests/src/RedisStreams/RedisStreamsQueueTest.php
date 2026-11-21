@@ -459,6 +459,21 @@ final class RedisStreamsQueueTest extends RedisTestCase
         );
     }
 
+    public function testAnEntryWithInvalidUtf8KeepsItsRawFieldsWhenSetAside(): void
+    {
+        $redis = self::connect();
+        $queue = new RedisStreamsQueue(self::pool(), self::codec(), new MovableClock(), $this->options());
+        $redis->xAdd($this->prefix . 'default', '*', ['other' => "bad\xFFbytes"]);
+
+        static::assertNull($queue->receive('default'));
+
+        $aside = $redis->xRange($this->prefix . 'default:unreadable', '-', '+');
+        static::assertIsArray($aside);
+        $first = array_values($aside)[0] ?? [];
+        static::assertIsArray($first);
+        static::assertSame("{\"other\":\"bad\u{FFFD}bytes\"}", $first['entry'] ?? null, 'Substituted, not lost.');
+    }
+
     /**
      * An entry without an envelope field that a stopped worker left pending is reclaimed and set aside too.
      */

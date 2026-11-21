@@ -43,6 +43,14 @@ final class StreamReply
                 ? $fields[0]['envelope']
                 : null;
 
-        return [$id, $envelope, (string) json_encode($fields[0], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)];
+        // Invalid UTF-8 is substituted, not lost: the raw fields are the only trace of what was set aside.
+        return [
+            $id,
+            $envelope,
+            (string) json_encode(
+                $fields[0],
+                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE,
+            ),
+        ];
     }
 }
