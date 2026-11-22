@@ -24,6 +24,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B2-05 (LOW, queue).
 - S-B1-03 (LOW, queue).
 - S-B3-04 (LOW, queue).
+- S-A03-04 (LOW, queue).
 
 ### Added
 - `EnvelopeCodec` takes an optional `signingKey` (32 bytes or more): envelopes are then signed (HMAC-SHA256) and an entry without a valid signature is set aside with the new `UnreadableReason::Tampered`. Without a key nothing changes.
