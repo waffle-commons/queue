@@ -35,6 +35,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- M-api-async-07: `RedisStreamsQueue` composes two internal halves, `RedisStreamsDispatcher` (with the telemetry pair) and `RedisStreamsConsumer` (with the set-aside in `UnreadableEntries`); its name, constructor and behaviour are unchanged.
+- M-api-async-14: every Redis operation of the driver and the dead-letter store runs through one internal `RedisLease` (acquire, client check, transport mapping, release), instead of seven copies of that sequence.
 - `acknowledge()` and `release()` do nothing, and log a warning, when the delivery was already settled by another worker (XACK settled nothing): a slow holder no longer re-queues a handled message or forks a delivery into two.
 - A reclaim adds the stopped deliveries Redis counts in one step, capped at `EnvelopeCodec::MAX_ATTEMPTS`: a delivery counter set by hand (`XCLAIM … RETRYCOUNT`) can no longer keep a worker busy.
 - The codec reads as `malformed` an entry whose `attempts` exceed `EnvelopeCodec::MAX_ATTEMPTS` (1 000 000) or whose `id` is not printable `[A-Za-z0-9._-]`, at most 64: an entry is untrusted, and such values would overflow or break a log line.

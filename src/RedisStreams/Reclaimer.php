@@ -19,7 +19,7 @@ use function str_contains;
  * Finds the oldest delivery a worker left unsettled longer than the claim idle time, claims it for this
  * consumer, and says how many times Redis delivered it, so each stopped worker counts as a failed attempt.
  *
- * @internal Used by {@see RedisStreamsQueue}.
+ * @internal Used by {@see RedisStreamsConsumer}.
  */
 final readonly class Reclaimer
 {

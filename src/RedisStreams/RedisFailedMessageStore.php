@@ -8,10 +8,7 @@ use InvalidArgumentException;
 use JsonException;
 use Psr\Clock\ClockInterface;
 use Redis;
-use RedisException;
-use Waffle\Commons\Contracts\Data\Connection\RedisConnectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\RedisConnectionPoolInterface;
-use Waffle\Commons\Contracts\Data\Exception\DatabaseExceptionInterface;
 use Waffle\Commons\Contracts\Queue\Envelope;
 use Waffle\Commons\Contracts\Queue\FailedMessage;
 use Waffle\Commons\Contracts\Queue\FailedMessageStoreInterface;
@@ -77,13 +74,15 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         return 1
         LUA;
 
+    private RedisLease $lease;
+
     /**
      * @param int $retentionSeconds How long a dead letter is kept; each store() trims the older ones.
      *
      * @throws InvalidArgumentException When the retention is not positive.
      */
     public function __construct(
-        private RedisConnectionPoolInterface $pool,
+        RedisConnectionPoolInterface $pool,
         private EnvelopeCodec $codec,
         private ClockInterface $clock,
         private string $prefix = StreamOptions::DEFAULT_PREFIX,
@@ -93,6 +92,8 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         if ($retentionSeconds < 1) {
             throw new InvalidArgumentException('The dead-letter retention must be at least 1 second.');
         }
+
+        $this->lease = new RedisLease($pool);
     }
 
     /**
@@ -111,31 +112,28 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
             throw QueueException::unencodable($envelope, $exception);
         }
 
-        $lease = $this->acquire();
-        try {
-            $redis = self::client($lease);
-            $stored =
-                $redis->eval(
-                    self::STORE,
-                    [
-                        $this->records(),
-                        $this->order(),
-                        $envelope->id,
-                        $record,
-                        (string) $failedAt,
-                        (string) ($failedAt - ($this->retentionSeconds * 1000)),
-                        (string) self::TRIM_BATCH,
-                    ],
-                    2,
-                ) !== false;
-            if (!$stored) {
-                throw QueueException::refused($redis);
-            }
-        } catch (RedisException $exception) {
-            throw QueueException::transport($exception);
-        } finally {
-            $this->pool->release($lease);
-        }
+        $this->lease->run(
+            /** @throws QueueException When Redis refuses the script. */
+            function (Redis $redis) use ($envelope, $record, $failedAt): void {
+                $stored =
+                    $redis->eval(
+                        self::STORE,
+                        [
+                            $this->records(),
+                            $this->order(),
+                            $envelope->id,
+                            $record,
+                            (string) $failedAt,
+                            (string) ($failedAt - ($this->retentionSeconds * 1000)),
+                            (string) self::TRIM_BATCH,
+                        ],
+                        2,
+                    ) !== false;
+                if (!$stored) {
+                    throw QueueException::refused($redis);
+                }
+            },
+        );
     }
 
     /**
@@ -148,38 +146,43 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
             return [];
         }
 
-        $lease = $this->acquire();
-        try {
-            $redis = self::client($lease);
-            $order = [$redis->zRange($this->order(), 0, $limit - 1)];
-            if ($order[0] === false) {
-                throw QueueException::refused($redis);
-            }
+        $records = $this->lease->fetch(
+            /** @throws QueueException When Redis refuses a read. */
+            function (Redis $redis) use ($limit): array {
+                $order = [$redis->zRange($this->order(), 0, $limit - 1)];
+                if ($order[0] === false) {
+                    throw QueueException::refused($redis);
+                }
 
-            $ids = self::strings($order);
-            if ($ids === []) {
-                return [];
-            }
+                $ids = self::strings($order);
+                if ($ids === []) {
+                    return [];
+                }
 
-            $records = [$redis->hMGet($this->records(), $ids)];
-            if ($records[0] === false) {
-                throw QueueException::refused($redis);
-            }
-        } catch (RedisException $exception) {
-            throw QueueException::transport($exception);
-        } finally {
-            $this->pool->release($lease);
-        }
+                $records = [$redis->hMGet($this->records(), $ids)];
+                if ($records[0] === false) {
+                    throw QueueException::refused($redis);
+                }
 
-        if (!is_array($records[0])) {
-            return [];
-        }
+                if (!is_array($records[0])) {
+                    return [];
+                }
+
+                $pairs = [];
+                foreach ($ids as $id) {
+                    $pairs[] = [
+                        $id,
+                        array_key_exists($id, $records[0]) && is_string($records[0][$id]) ? $records[0][$id] : null,
+                    ];
+                }
+
+                return $pairs;
+            },
+        );
 
         $failed = [];
-        foreach ($ids as $id) {
-            $message = array_key_exists($id, $records[0]) && is_string($records[0][$id])
-                ? $this->decode($records[0][$id])
-                : 'missing';
+        foreach ($records as [$id, $record]) {
+            $message = $record !== null ? $this->decode($record) : 'missing';
             if ($message instanceof FailedMessage) {
                 $failed[] = $message;
 
@@ -202,19 +205,16 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
     #[\Override]
     public function remove(string $id): void
     {
-        $lease = $this->acquire();
-        try {
-            $redis = self::client($lease);
-            // One script (M-api-async-13): a stop between the two can no longer leave an order entry without a record.
-            $removed = [$redis->eval(self::REMOVE, [$this->records(), $this->order(), $id], 2)];
-            if ($removed[0] === false) {
-                throw QueueException::refused($redis);
-            }
-        } catch (RedisException $exception) {
-            throw QueueException::transport($exception);
-        } finally {
-            $this->pool->release($lease);
-        }
+        $this->lease->run(
+            /** @throws QueueException When Redis refuses the script. */
+            function (Redis $redis) use ($id): void {
+                // One script (M-api-async-13): a stop between the two can no longer leave an order entry without a record.
+                $removed = [$redis->eval(self::REMOVE, [$this->records(), $this->order(), $id], 2)];
+                if ($removed[0] === false) {
+                    throw QueueException::refused($redis);
+                }
+            },
+        );
     }
 
     private function records(): string
@@ -290,28 +290,5 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
         }
 
         return $strings;
-    }
-
-    /**
-     * @throws QueueException When the pool has no healthy connection, or Redis fails while leasing.
-     */
-    private function acquire(): RedisConnectionInterface
-    {
-        try {
-            return $this->pool->acquire();
-        } catch (DatabaseExceptionInterface|RedisException $exception) {
-            // The pool's client factory (connect) and its lease ping can raise a raw RedisException (S-B3-05).
-            throw QueueException::transport($exception);
-        }
-    }
-
-    /**
-     * @throws QueueException When the pool does not hand out an ext-redis client.
-     */
-    private static function client(RedisConnectionInterface $lease): Redis
-    {
-        $client = $lease->client();
-
-        return $client instanceof Redis ? $client : throw QueueException::unexpectedClient($client);
     }
 }

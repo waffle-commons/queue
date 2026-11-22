@@ -16,6 +16,7 @@ use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\RedisFailedMessageStore;
+use Waffle\Commons\Queue\RedisStreams\RedisLease;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
 use WaffleTests\Commons\Queue\Fixture\RecordingLogger;
@@ -25,6 +26,7 @@ use WaffleTests\Commons\Queue\Fixture\UnhealthyPoolException;
 use WaffleTests\Commons\Queue\RedisTestCase;
 
 #[CoversClass(RedisFailedMessageStore::class)]
+#[CoversClass(RedisLease::class)]
 #[CoversClass(QueueException::class)]
 final class RedisFailedMessageStoreTest extends RedisTestCase
 {

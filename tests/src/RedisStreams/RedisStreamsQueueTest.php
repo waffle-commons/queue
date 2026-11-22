@@ -18,9 +18,13 @@ use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
 use Waffle\Commons\Queue\RedisStreams\Reclaimer;
+use Waffle\Commons\Queue\RedisStreams\RedisLease;
+use Waffle\Commons\Queue\RedisStreams\RedisStreamsConsumer;
+use Waffle\Commons\Queue\RedisStreams\RedisStreamsDispatcher;
 use Waffle\Commons\Queue\RedisStreams\RedisStreamsQueue;
 use Waffle\Commons\Queue\RedisStreams\StreamOptions;
 use Waffle\Commons\Queue\RedisStreams\StreamReply;
+use Waffle\Commons\Queue\RedisStreams\UnreadableEntries;
 use WaffleTests\Commons\Queue\Fixture\FailingSetAsideRedis;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
 use WaffleTests\Commons\Queue\Fixture\MovableClock;
@@ -32,6 +36,10 @@ use WaffleTests\Commons\Queue\Fixture\UnhealthyPoolException;
 use WaffleTests\Commons\Queue\RedisTestCase;
 
 #[CoversClass(RedisStreamsQueue::class)]
+#[CoversClass(RedisStreamsDispatcher::class)]
+#[CoversClass(RedisStreamsConsumer::class)]
+#[CoversClass(UnreadableEntries::class)]
+#[CoversClass(RedisLease::class)]
 #[CoversClass(Reclaimer::class)]
 #[CoversClass(StreamReply::class)]
 #[CoversClass(QueueException::class)]
