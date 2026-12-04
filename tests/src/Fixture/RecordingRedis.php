@@ -15,7 +15,16 @@ use function is_int;
 final class RecordingRedis extends Redis
 {
     /** @var list<string> */
-    public array $calls = [];
+    public private(set) array $calls = [];
+
+    /**
+     * Forgets the writes recorded so far, so a test asserts only on the operation it runs next. A method, not an
+     * assignment from the test: an assigned `[]` would stay the property's known type across that operation.
+     */
+    public function forgetCalls(): void
+    {
+        $this->calls = [];
+    }
 
     /**
      * Every queue script returns a count, so the result is narrowed to an int here.

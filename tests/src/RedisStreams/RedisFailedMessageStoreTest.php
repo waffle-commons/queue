@@ -265,7 +265,7 @@ final class RedisFailedMessageStoreTest extends RedisTestCase
         );
         $store->store(self::envelope('msg-1'), 'reason');
 
-        $redis->calls = [];
+        $redis->forgetCalls();
         $store->remove('msg-1');
 
         static::assertSame(['eval'], $redis->calls, 'One script, no separate HDEL.');

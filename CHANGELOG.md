@@ -47,7 +47,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - An entry whose envelope names another queue than the stream it was read from is set aside as `malformed`, instead of being handed out and settled on the other queue's keys.
 - `psr/log` `^3.0` is now required directly (it came through the contracts before).
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
-- Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- Development dependencies: PHPUnit 12.5.45, psalm 6.20.13, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 
 ### Fixed

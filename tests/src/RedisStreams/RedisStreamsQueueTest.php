@@ -311,7 +311,7 @@ final class RedisStreamsQueueTest extends RedisTestCase
         $received = $queue->receive('default');
         static::assertNotNull($received);
 
-        $redis->calls = [];
+        $redis->forgetCalls();
         $queue->acknowledge($received);
 
         static::assertSame(['eval'], $redis->calls, 'One script, no separate XACK or XDEL.');
@@ -333,7 +333,7 @@ final class RedisStreamsQueueTest extends RedisTestCase
         );
         $redis->xAdd($this->prefix . 'default', '*', ['envelope' => '{"type":"App\\\\Evil"}']);
 
-        $redis->calls = [];
+        $redis->forgetCalls();
         static::assertNull($queue->receive('default'));
 
         // receive() promotes due delayed messages in its own script first; setting aside is the second.
