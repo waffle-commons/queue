@@ -27,7 +27,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A03-04 (LOW, queue).
 
 ### Added
-- `EnvelopeCodec` takes an optional `signingKey` (32 bytes or more): envelopes are then signed (HMAC-SHA256) and an entry without a valid signature is set aside with the new `UnreadableReason::Tampered`. Without a key nothing changes.
+- `EnvelopeCodec` takes an optional `signingKey`, which must pass the framework's key-material rule (`KeyMaterial::isStrong()` from `waffle-commons/utils`: at least 32 bytes of key material once hex or base64 is decoded, at least 10 distinct bytes, no repeated 8-byte sequence, no `changeme` placeholder; `openssl rand -hex 32` passes, 32 hex characters do not): envelopes are then signed (HMAC-SHA256) and an entry without a valid signature is set aside with the new `UnreadableReason::Tampered`. Without a key nothing changes.
 - `QueueObservers` (an optional PSR-3 logger and metrics registry), the optional last parameter of `RedisStreamsQueue` and `RedisFailedMessageStore`: every entry set aside as unreadable is logged with its reason (never its payload), counted as `waffle_queue_unreadable_total{queue,reason}` and keeps its reason in the `:unreadable` stream; every dead letter `list()` skips is logged.
 - `EnvelopeCodec::read()` returns the envelope or an `Envelope\Unreadable` with its `Enum\UnreadableReason`; `decode()` is unchanged. A payload that is not JSON reads as `malformed`; the `type` it reports is the class the entry names only when it is an ASCII class name of at most 255 characters.
 - `StreamsHealthCheck`'s optional last parameter, `$timeoutSeconds` (0.5 s by default).
@@ -35,6 +35,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- Requires `waffle-commons/utils`, for the key-material rule the signing key follows: the one dependency besides contracts the perimeter permits.
 - M-api-async-07: `RedisStreamsQueue` composes two internal halves, `RedisStreamsDispatcher` (with the telemetry pair) and `RedisStreamsConsumer` (with the set-aside in `UnreadableEntries`); its name, constructor and behaviour are unchanged.
 - M-api-async-14: every Redis operation of the driver and the dead-letter store runs through one internal `RedisLease` (acquire, client check, transport mapping, release), instead of seven copies of that sequence.
 - `acknowledge()` and `release()` do nothing, and log a warning, when the delivery was already settled by another worker (XACK settled nothing): a slow holder no longer re-queues a handled message or forks a delivery into two.

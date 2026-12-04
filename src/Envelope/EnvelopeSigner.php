@@ -6,15 +6,16 @@ namespace Waffle\Commons\Queue\Envelope;
 
 use InvalidArgumentException;
 use JsonException;
+use Waffle\Commons\Utils\Security\KeyMaterial;
 
 use function hash_equals;
 use function hash_hmac;
 use function json_encode;
 use function sprintf;
-use function strlen;
 
 /**
- * Signs an envelope's fields and checks a signature (S-B2-02): HMAC-SHA256 under a secret of at least 32 bytes, over
+ * Signs an envelope's fields and checks a signature (S-B2-02): HMAC-SHA256 under a secret the key-material rule
+ * accepts ({@see KeyMaterial::isStrong()}: at least 32 bytes of key material), over
  * a canonical encoding of the fields (id, type, queue, payload, attempts, available at, trace), so the signature does
  * not depend on how the entry's JSON is spaced or escaped. Stateless apart from the key it is built with.
  *
@@ -22,20 +23,20 @@ use function strlen;
  */
 final readonly class EnvelopeSigner
 {
-    /** The shortest key accepted: 256 bits, the floor the framework sets for an HMAC-SHA256 key. */
+    /** The fewest bytes of key material a key must carry: 256 bits, the floor the framework sets for an HMAC-SHA256 key. */
     public const int MIN_KEY_BYTES = 32;
 
     /**
-     * @throws InvalidArgumentException When the key is shorter than 32 bytes.
+     * @throws InvalidArgumentException When the key-material rule refuses the key.
      */
     public function __construct(
         #[\SensitiveParameter]
         private string $key,
     ) {
-        if (strlen($key) < self::MIN_KEY_BYTES) {
+        if (!KeyMaterial::isStrong($key, self::MIN_KEY_BYTES)) {
             throw new InvalidArgumentException(sprintf(
-                'An envelope signing key must be at least %d bytes.',
-                self::MIN_KEY_BYTES,
+                'An envelope signing key must carry at least %s.',
+                KeyMaterial::rule(self::MIN_KEY_BYTES),
             ));
         }
     }

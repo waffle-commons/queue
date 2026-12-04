@@ -349,7 +349,11 @@ final class RedisStreamsQueueTest extends RedisTestCase
     public function testWithASigningKeyAForgedEntryIsSetAsideAsTampered(): void
     {
         $redis = self::connect();
-        $codec = new EnvelopeCodec(new InvoiceSerializer(), [SendInvoice::class], signingKey: str_repeat('s', 32));
+        $codec = new EnvelopeCodec(
+            new InvoiceSerializer(),
+            [SendInvoice::class],
+            signingKey: bin2hex(random_bytes(32)),
+        );
         $queue = new RedisStreamsQueue(self::pool(), $codec, new MovableClock(), $this->options());
         $redis->xAdd($this->prefix . 'default', '*', ['envelope' => self::codec()
             ->encodeForDispatch(

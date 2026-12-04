@@ -6,10 +6,13 @@ namespace WaffleTests\Commons\Queue\Envelope;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Waffle\Commons\Queue\Envelope\EnvelopeSigner;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
 
+use function bin2hex;
 use function print_r;
+use function random_bytes;
 use function str_repeat;
 use function strlen;
 
@@ -54,11 +57,30 @@ final class EnvelopeSignerTest extends TestCase
         static::assertStringContainsString('[redacted]', print_r($signer, true));
     }
 
-    public function testRefusesAKeyShorterThan32Bytes(): void
+    /** @return iterable<string, array{string}> */
+    public static function weakKeys(): iterable
+    {
+        yield 'one byte below the floor' => [bin2hex(random_bytes(31))];
+        yield 'one distinct byte' => [str_repeat('k', 32)];
+        yield '16 bytes written in hex' => [bin2hex(random_bytes(16))];
+        yield 'a repeated 8-byte sequence' => ['abcdefghABCDEFGHIJKLMNO!abcdefgh'];
+        yield 'the placeholder' => ['changeme-' . bin2hex(random_bytes(32))];
+    }
+
+    #[DataProvider('weakKeys')]
+    public function testRefusesAKeyTheKeyMaterialRuleRefuses(#[\SensitiveParameter] string $key): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('An envelope signing key must be at least 32 bytes.');
+        $this->expectExceptionMessage('An envelope signing key must carry at least 32 bytes of key material');
 
-        new EnvelopeSigner(str_repeat('k', 31));
+        new EnvelopeSigner($key);
+    }
+
+    public function testAcceptsAKeyAtTheFloor(): void
+    {
+        // `openssl rand -hex 32`: exactly 32 bytes of key material.
+        $signer = new EnvelopeSigner(bin2hex(random_bytes(32)));
+
+        static::assertSame(64, strlen($signer->sign(['msg-1'])));
     }
 }

@@ -61,7 +61,7 @@ final readonly class EnvelopeCodec
     /** An envelope id as it may reach a log or a console: printable, at most 64 characters. */
     private const string ID = '/^[A-Za-z0-9._-]{1,64}$/D';
 
-    /** The shortest signing key accepted: 256 bits, the floor the framework sets for an HMAC-SHA256 key. */
+    /** The fewest bytes of key material a signing key must carry: 256 bits, the floor the framework sets for an HMAC-SHA256 key. */
     public const int MIN_SIGNING_KEY_BYTES = EnvelopeSigner::MIN_KEY_BYTES;
 
     /** Signs and checks every envelope when the codec has a key (S-B2-02); null: unsigned. */
@@ -81,11 +81,13 @@ final readonly class EnvelopeCodec
      * @param list<class-string<MessageInterface>> $messages        The message classes it rebuilds (those a handler handles).
      * @param int                                  $maxPayloadBytes The longest payload encoded, in bytes.
      * @param int                                  $maxPayloadDepth The deepest payload nesting encoded.
-     * @param string|null                          $signingKey      A secret of at least 32 bytes: every envelope is
-     *                                                              then signed, and one without a valid signature is
-     *                                                              refused as tampered (S-B2-02). Null: unsigned.
+     * @param string|null                          $signingKey      A secret the key-material rule accepts (at least
+     *                                                              32 bytes of key material, `openssl rand -hex 32`):
+     *                                                              every envelope is then signed, and one without a
+     *                                                              valid signature is refused as tampered (S-B2-02).
+     *                                                              Null: unsigned.
      *
-     * @throws InvalidArgumentException When a limit is not positive, or the signing key is shorter than 32 bytes.
+     * @throws InvalidArgumentException When a limit is not positive, or the key-material rule refuses the signing key.
      */
     public function __construct(
         private DtoSerializerInterface $serializer,

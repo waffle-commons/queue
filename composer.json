@@ -23,6 +23,7 @@
     "require": {
         "php": "^8.5.13",
         "waffle-commons/contracts": "self.version",
+        "waffle-commons/utils": "self.version",
         "psr/clock": "^1.0",
         "ext-redis": "*",
         "psr/log": "^3.0"

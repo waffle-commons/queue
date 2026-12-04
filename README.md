@@ -102,8 +102,8 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
   sets the entry aside as unreadable instead of handling it.
 - **Bound the payload as the consumer does.** `EnvelopeCodec` refuses at dispatch a payload longer than 1 MiB or
   nested deeper than 64 (the serializer's `JsonCodec` defaults); give it the consumer's limits if they differ.
-- **Sign the envelopes in production:** give `EnvelopeCodec` a `signingKey` of 32 bytes or more (the same key in every
-  producer and worker). Each envelope then carries an HMAC-SHA256 of its fields, and an entry without a valid one (written
+- **Sign the envelopes in production:** give `EnvelopeCodec` a `signingKey` that the key-material rule accepts
+  (`openssl rand -hex 32`; 32 hex characters, 16 bytes, are refused), the same key in every producer and worker. Each envelope then carries an HMAC-SHA256 of its fields, and an entry without a valid one (written
   straight into Redis, or altered there) is set aside as `tampered` before any message is built. Without a key, nothing
   is signed or checked: anyone who can write to the Redis keyspace can enqueue an allowed message with chosen data.
   What signing does not do: it does not stop a replay (a genuine envelope written again runs its handler again, and an
@@ -127,7 +127,8 @@ composer require waffle-commons/queue
 
 ## 🧭 Architectural boundary (`mago guard`)
 
-`Waffle\Commons\Queue` depends only on `waffle-commons/contracts` and the PSR clock interface (`psr/clock`) —
+`Waffle\Commons\Queue` depends only on `waffle-commons/contracts`, `waffle-commons/utils` (the shared foundation:
+`KeyMaterial`, the rule the signing key follows) and the PSR clock interface (`psr/clock`) —
 never on a sibling component's concrete classes. The serializer, the Redis pool and the tracer all come in through
 contracts. Every interface it implements lands in `waffle-commons/contracts` first.
 

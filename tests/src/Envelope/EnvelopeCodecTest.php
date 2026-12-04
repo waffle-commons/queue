@@ -434,7 +434,7 @@ final class EnvelopeCodecTest extends TestCase
         );
         static::assertSame(
             UnreadableReason::Tampered,
-            self::reasonOf(self::signed(str_repeat('b', 32))->read($json)),
+            self::reasonOf(self::signed(bin2hex(random_bytes(32)))->read($json)),
             'Signed with another key.',
         );
     }
@@ -450,12 +450,13 @@ final class EnvelopeCodecTest extends TestCase
         );
     }
 
-    public function testRefusesASigningKeyShorterThan32Bytes(): void
+    public function testRefusesASigningKeyTheKeyMaterialRuleRefuses(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('at least 32 bytes');
+        $this->expectExceptionMessage('at least 32 bytes of key material');
 
-        self::signed(str_repeat('k', 31));
+        // 32 bytes long, one distinct byte: the length floor alone let it through.
+        self::signed(str_repeat('k', 32));
     }
 
     private static function reasonOf(Envelope|Unreadable $read): ?UnreadableReason
