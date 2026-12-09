@@ -92,22 +92,27 @@ final readonly class RedisStreamsQueue implements QueueDispatcherInterface, Queu
     }
 
     /**
+     * @return bool True when this call settled the delivery; false when another worker had settled it already.
+     *
      * @throws QueueException           When the envelope has no receipt or Redis refuses the acknowledgement.
      * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
      */
     #[\Override]
-    public function acknowledge(Envelope $envelope): void
+    public function acknowledge(Envelope $envelope): bool
     {
-        $this->consumer->acknowledge($envelope);
+        return $this->consumer->acknowledge($envelope);
     }
 
     /**
+     * @return bool True when this call settled the delivery and queued its next attempt; false when another worker
+     *              had settled it already: nothing is queued.
+     *
      * @throws QueueException           When the envelope has no receipt, cannot be encoded, or Redis refuses it.
      * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
      */
     #[\Override]
-    public function release(Envelope $envelope, DateTimeImmutable $availableAt): void
+    public function release(Envelope $envelope, DateTimeImmutable $availableAt): bool
     {
-        $this->consumer->release($envelope, $availableAt);
+        return $this->consumer->release($envelope, $availableAt);
     }
 }

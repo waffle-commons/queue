@@ -161,47 +161,56 @@ final readonly class RedisStreamsConsumer implements QueueConsumerInterface
     }
 
     /**
+     * @return bool True when this call settled the delivery; false when another worker had settled it already.
+     *
      * @throws QueueException           When the envelope has no receipt or Redis refuses the acknowledgement.
      * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
      */
     #[\Override]
-    public function acknowledge(Envelope $envelope): void
+    public function acknowledge(Envelope $envelope): bool
     {
         $receipt = $envelope->receipt ?? throw QueueException::notReceived($envelope);
         $stream = $this->options->stream($envelope->queue);
 
-        $this->lease->run(
+        return $this->lease->fetch(
             /** @throws QueueException When Redis refuses the script. */
-            function (Redis $redis) use ($envelope, $stream, $receipt): void {
+            function (Redis $redis) use ($envelope, $stream, $receipt): bool {
                 $acked = [$redis->eval(self::ACKNOWLEDGE, [$stream, $this->options->group, $receipt], 1)];
                 if ($acked[0] === false) {
                     throw QueueException::refused($redis);
                 }
 
-                if ($acked[0] === 0) {
+                if ($acked[0] !== 1) {
                     // Another worker reclaimed and settled it while this one held it longer than the claim idle time.
                     $this->alreadySettled($envelope, 'acknowledge');
+
+                    return false;
                 }
+
+                return true;
             },
         );
     }
 
     /**
+     * @return bool True when this call settled the delivery and queued its next attempt; false when another worker
+     *              had settled it already: nothing is queued.
+     *
      * @throws QueueException           When the envelope has no receipt, cannot be encoded, or Redis refuses it.
      * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
      */
     #[\Override]
-    public function release(Envelope $envelope, DateTimeImmutable $availableAt): void
+    public function release(Envelope $envelope, DateTimeImmutable $availableAt): bool
     {
         $receipt = $envelope->receipt ?? throw QueueException::notReceived($envelope);
         $json = $this->encode($envelope->withNextAttempt($availableAt));
 
-        $this->lease->run(
+        return $this->lease->fetch(
             /**
              * @throws QueueException           When Redis refuses the script.
              * @throws InvalidArgumentException When the envelope's queue name is not a valid one.
              */
-            function (Redis $redis) use ($envelope, $availableAt, $receipt, $json): void {
+            function (Redis $redis) use ($envelope, $availableAt, $receipt, $json): bool {
                 $released = [$redis->eval(
                     self::RELEASE,
                     [
@@ -219,9 +228,13 @@ final readonly class RedisStreamsConsumer implements QueueConsumerInterface
                     throw QueueException::refused($redis);
                 }
 
-                if ($released[0] === 0) {
+                if ($released[0] !== 1) {
                     $this->alreadySettled($envelope, 'release');
+
+                    return false;
                 }
+
+                return true;
             },
         );
     }

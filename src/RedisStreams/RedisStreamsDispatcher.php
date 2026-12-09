@@ -48,7 +48,8 @@ final readonly class RedisStreamsDispatcher implements QueueDispatcherInterface
 
     /**
      * @throws QueueException           When the message cannot be encoded or Redis refuses it.
-     * @throws InvalidArgumentException When `$queue` is empty or not a valid queue name ({@see InvalidQueueNameException}).
+     * @throws InvalidQueueNameException When `$queue` is empty or not a valid queue name (D-124).
+     * @throws InvalidArgumentException  When the envelope refuses a value the name check has not covered.
      * @throws \Random\RandomException  When the platform CSPRNG is unavailable.
      */
     #[\Override]
@@ -57,6 +58,9 @@ final readonly class RedisStreamsDispatcher implements QueueDispatcherInterface
         string $queue = self::DEFAULT_QUEUE,
         ?DateTimeImmutable $availableAt = null,
     ): Envelope {
+        // D-124: the name is checked before the envelope is built, so an empty or non-portable name is an
+        // InvalidQueueNameException (a QueueExceptionInterface), never the envelope's plain InvalidArgumentException.
+        $stream = $this->options->stream($queue);
         $now = $this->clock->now();
         $envelope = new Envelope($this->newId(), $message, $queue, $availableAt ?? $now, 0, $this->traceContext());
         $json = $this->encode($envelope);
@@ -66,14 +70,14 @@ final readonly class RedisStreamsDispatcher implements QueueDispatcherInterface
              * @throws QueueException           When Redis refuses the write.
              * @throws InvalidArgumentException When the queue name is not a valid one.
              */
-            function (Redis $redis) use ($envelope, $queue, $now, $json): void {
+            function (Redis $redis) use ($envelope, $queue, $stream, $now, $json): void {
                 $added = $envelope->availableAt > $now
                     ? $redis->zAdd(
                         $this->options->delayed($queue),
                         EnvelopeCodec::milliseconds($envelope->availableAt),
                         $json,
                     )
-                    : $redis->xAdd($this->options->stream($queue), '*', ['envelope' => $json]);
+                    : $redis->xAdd($stream, '*', ['envelope' => $json]);
                 if ($added === false) {
                     throw QueueException::refused($redis);
                 }

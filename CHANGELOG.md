@@ -35,6 +35,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- `RedisStreamsConsumer` and `RedisStreamsQueue` return whether `acknowledge()` or `release()` settled the delivery: false when another worker had settled it already, which is still logged as a warning (D-117 to D-119).
+- `RedisStreamsDispatcher::dispatch()` checks the queue name before it builds the envelope: an empty or non-portable name throws `InvalidQueueNameException`, a `QueueExceptionInterface`, instead of the envelope's plain `InvalidArgumentException` (D-124).
 - Requires `waffle-commons/utils`, for the key-material rule the signing key follows: the one dependency besides contracts the perimeter permits.
 - M-api-async-07: `RedisStreamsQueue` composes two internal halves, `RedisStreamsDispatcher` (with the telemetry pair) and `RedisStreamsConsumer` (with the set-aside in `UnreadableEntries`); its name, constructor and behaviour are unchanged.
 - M-api-async-14: every Redis operation of the driver and the dead-letter store runs through one internal `RedisLease` (acquire, client check, transport mapping, release), instead of seven copies of that sequence.

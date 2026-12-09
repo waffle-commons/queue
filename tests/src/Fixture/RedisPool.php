@@ -6,7 +6,6 @@ namespace WaffleTests\Commons\Queue\Fixture;
 
 use Closure;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionInterface;
-use Waffle\Commons\Contracts\Data\Connection\ConnectionKind;
 use Waffle\Commons\Contracts\Data\Connection\RedisConnectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\RedisConnectionPoolInterface;
 
@@ -44,21 +43,9 @@ final class RedisPool implements RedisConnectionPoolInterface
             }
 
             #[\Override]
-            public function kind(): ConnectionKind
-            {
-                return ConnectionKind::Redis;
-            }
-
-            #[\Override]
             public function isAlive(): bool
             {
                 return true;
-            }
-
-            #[\Override]
-            public function id(): int
-            {
-                return spl_object_id($this->client);
             }
         };
     }
@@ -67,5 +54,11 @@ final class RedisPool implements RedisConnectionPoolInterface
     public function release(ConnectionInterface $connection): void
     {
         ++$this->released;
+    }
+
+    #[\Override]
+    public function reset(): void
+    {
+        // Nothing request-scoped: every lease is released by the code under test.
     }
 }

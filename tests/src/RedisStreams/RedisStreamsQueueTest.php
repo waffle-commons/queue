@@ -11,6 +11,7 @@ use Redis;
 use RedisException;
 use stdClass;
 use Waffle\Commons\Contracts\Queue\Envelope;
+use Waffle\Commons\Contracts\Queue\Exception\QueueExceptionInterface;
 use Waffle\Commons\Contracts\Telemetry\SpanContextInterface;
 use Waffle\Commons\Contracts\Telemetry\TextMapPropagatorInterface;
 use Waffle\Commons\Contracts\Telemetry\TracerInterface;
@@ -62,11 +63,27 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertNotNull($received->receipt);
         static::assertNull($queue->receive('invoices'), 'A delivery in flight is not handed out twice.');
 
-        $queue->acknowledge($received);
+        static::assertTrue($queue->acknowledge($received));
 
         static::assertNull($queue->receive('invoices'));
         static::assertSame(0, self::connect()->xLen($this->prefix . 'invoices'), 'An acknowledged entry is deleted.');
         static::assertSame($pool->acquired, $pool->released, 'Every lease is released.');
+    }
+
+    public function testAnEmptyQueueNameIsAQueueFailureBeforeAnyEnvelopeIsBuilt(): void
+    {
+        // D-124: a QueueExceptionInterface, never the envelope's plain InvalidArgumentException.
+        $pool = self::pool();
+        $queue = new RedisStreamsQueue($pool, self::codec(), new MovableClock(), $this->options());
+
+        try {
+            $queue->dispatch(new SendInvoice('inv-1'), '');
+            static::fail('An empty queue name was accepted.');
+        } catch (QueueExceptionInterface $refused) {
+            static::assertStringStartsWith('A queue name keeps to', $refused->getMessage());
+        }
+
+        static::assertSame(0, $pool->acquired, 'No connection is leased for a name the check refuses.');
     }
 
     public function testMessagesDispatchedBeforeAnyWorkerAreDeliveredInOrder(): void
@@ -101,7 +118,7 @@ final class RedisStreamsQueueTest extends RedisTestCase
         $received = $queue->receive('default');
         static::assertNotNull($received);
 
-        $queue->release($received, $clock->now()->modify('+30 seconds'));
+        static::assertTrue($queue->release($received, $clock->now()->modify('+30 seconds')));
 
         static::assertNull($queue->receive('default'));
         $clock->advance('+30 seconds');
@@ -230,10 +247,10 @@ final class RedisStreamsQueueTest extends RedisTestCase
         usleep(5_000);
         $second = $fast->receive('default');
         static::assertNotNull($second);
-        $fast->acknowledge($second);
+        static::assertTrue($fast->acknowledge($second));
 
-        $slow->release($first, $clock->now());
-        $slow->acknowledge($first);
+        static::assertFalse($slow->release($first, $clock->now()), 'The release settled nothing.');
+        static::assertFalse($slow->acknowledge($first), 'The acknowledge settled nothing.');
 
         static::assertSame(0, $redis->xLen($this->prefix . 'default'), 'Nothing re-queued: the message was handled.');
         static::assertSame(0, $redis->zCard($this->prefix . 'default:delayed'));
@@ -255,7 +272,7 @@ final class RedisStreamsQueueTest extends RedisTestCase
         static::assertNotNull($second);
         $fast->acknowledge($second);
 
-        $slow->release($first, $clock->now()->modify('+1 minute'));
+        static::assertFalse($slow->release($first, $clock->now()->modify('+1 minute')));
 
         static::assertSame(0, $redis->zCard($this->prefix . 'default:delayed'), 'No delayed copy either.');
     }

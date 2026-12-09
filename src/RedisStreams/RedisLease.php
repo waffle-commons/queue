@@ -32,7 +32,7 @@ final readonly class RedisLease
     /**
      * Runs `$work` on a leased client and returns its result.
      *
-     * @template T of object|array|null
+     * @template T of object|array|bool|null
      *
      * @param Closure(Redis): T $work
      *
@@ -40,7 +40,7 @@ final readonly class RedisLease
      *
      * @throws QueueException When the pool has no healthy connection, hands out another client, or Redis fails.
      */
-    public function fetch(Closure $work): object|array|null
+    public function fetch(Closure $work): object|array|bool|null
     {
         try {
             $lease = $this->pool->acquire();
