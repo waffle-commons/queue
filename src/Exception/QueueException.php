@@ -19,6 +19,15 @@ use function sprintf;
  */
 final class QueueException extends RuntimeException implements QueueExceptionInterface
 {
+    /**
+     * A transport failure while setting an entry aside, without the transport's exception: that exception's
+     * internal frame would hold the whole entry, whatever the queue marks sensitive. Its message is kept.
+     */
+    public static function setAsideTransport(Throwable $failure): self
+    {
+        return new self('The queue transport failed while setting an entry aside: ' . $failure->getMessage());
+    }
+
     public static function transport(Throwable $previous): self
     {
         return new self('The queue transport failed: ' . $previous->getMessage(), 0, $previous);
@@ -45,6 +54,18 @@ final class QueueException extends RuntimeException implements QueueExceptionInt
     public static function notReceived(Envelope $envelope): self
     {
         return new self(sprintf('Message "%s" has no receipt: it was not received from this queue.', $envelope->id));
+    }
+
+    /**
+     * A message whose payload the consumer's serializer would refuse: it is refused at dispatch instead.
+     */
+    public static function outOfBounds(Envelope $envelope, string $why): self
+    {
+        return new self(sprintf(
+            'Message "%s" cannot be dispatched: its payload is %s, which the consumer would refuse.',
+            $envelope->id,
+            $why,
+        ));
     }
 
     public static function unencodable(Envelope $envelope, Throwable $previous): self
