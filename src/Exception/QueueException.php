@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Waffle\Commons\Queue\Exception;
 
 use Redis;
+use RedisException;
 use RuntimeException;
 use Throwable;
 use Waffle\Commons\Contracts\Queue\Envelope;
@@ -28,6 +29,18 @@ final class QueueException extends RuntimeException implements QueueExceptionInt
         return new self('The queue transport failed while setting an entry aside: ' . $failure->getMessage());
     }
 
+    /**
+     * Redis failed while running a command. Its exception is not chained: phpredis's own frames in it hold the
+     * command's arguments, so the whole envelope, whatever the queue marks sensitive. Its message is kept.
+     */
+    public static function command(RedisException $failure): self
+    {
+        return new self('The queue transport failed: ' . $failure->getMessage());
+    }
+
+    /**
+     * No connection could be leased: no command ran, so the pool's exception is chained.
+     */
     public static function transport(Throwable $previous): self
     {
         return new self('The queue transport failed: ' . $previous->getMessage(), 0, $previous);

@@ -61,7 +61,7 @@ final class RedisLeaseTest extends TestCase
             static::fail('The work failed.');
         } catch (QueueException $exception) {
             static::assertSame('The queue transport failed: read error on connection', $exception->getMessage());
-            static::assertInstanceOf(RedisException::class, $exception->getPrevious());
+            static::assertNull($exception->getPrevious(), "phpredis's frames would hold the command's arguments.");
         }
 
         static::assertSame(1, $pool->released, 'The lease is released all the same.');

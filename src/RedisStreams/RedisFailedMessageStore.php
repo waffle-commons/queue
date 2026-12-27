@@ -15,6 +15,7 @@ use Waffle\Commons\Contracts\Queue\FailedMessageStoreInterface;
 use Waffle\Commons\Contracts\Serializer\Exception\SerializerExceptionInterface;
 use Waffle\Commons\Queue\Envelope\Enum\UnreadableReason;
 use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
+use Waffle\Commons\Queue\Envelope\JsonEncoder;
 use Waffle\Commons\Queue\Envelope\Unreadable;
 use Waffle\Commons\Queue\Exception\QueueException;
 use Waffle\Commons\Queue\QueueObservers;
@@ -25,7 +26,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function json_decode;
-use function json_encode;
 
 /**
  * The dead-letter store on Redis ([QUEUE-02]): a hash of failed messages by id
@@ -104,10 +104,11 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
     {
         $failedAt = EnvelopeCodec::milliseconds($this->clock->now());
         try {
-            $record = json_encode(
-                ['envelope' => $this->codec->encode($envelope), 'reason' => $reason, 'failed_at' => $failedAt],
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
-            );
+            $record = JsonEncoder::encode([
+                'envelope' => $this->codec->encode($envelope),
+                'reason' => $reason,
+                'failed_at' => $failedAt,
+            ]);
         } catch (SerializerExceptionInterface|JsonException $exception) {
             throw QueueException::unencodable($envelope, $exception);
         }
@@ -232,7 +233,7 @@ final readonly class RedisFailedMessageStore implements FailedMessageStoreInterf
      * The failed message a record holds, or why it cannot be read: `malformed`
      * for a record that is not one, else the codec's reason for its envelope.
      */
-    private function decode(string $record): FailedMessage|string
+    private function decode(#[\SensitiveParameter] string $record): FailedMessage|string
     {
         try {
             // json_decode() returns its result untyped: it is kept in a one-element

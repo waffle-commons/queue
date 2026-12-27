@@ -25,6 +25,8 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-03 (LOW, queue).
 - S-B3-04 (LOW, queue).
 - S-A03-04 (LOW, queue).
+- Second audit, M-api-async-02 (LOW, queue).
+- Second audit, M-api-async-03 (LOW, queue).
 
 ### Added
 - `EnvelopeCodec` takes an optional `signingKey`, which must pass the framework's key-material rule (`KeyMaterial::isStrong()` from `waffle-commons/utils`: at least 32 bytes of key material once hex or base64 is decoded, at least 10 distinct bytes, no repeated 8-byte sequence, no `changeme` placeholder; `openssl rand -hex 32` passes, 32 hex characters do not): envelopes are then signed (HMAC-SHA256) and an entry without a valid signature is set aside with the new `UnreadableReason::Tampered`. Without a key nothing changes.
@@ -35,6 +37,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `EnvelopeCodec`'s optional `$maxPayloadBytes` and `$maxPayloadDepth` (1 MiB and 64, the serializer's defaults): a payload past them is refused at dispatch (`encodeForDispatch()`) with a `QueueException`; `encode()`, which a retry and a dead letter use, stays unbounded.
 
 ### Changed
+- A `QueueException` for a Redis command that failed no longer has a previous exception: its message holds phpredis's. One for a connection that could not be leased still chains the pool's.
 - `RedisStreamsConsumer` and `RedisStreamsQueue` return whether `acknowledge()` or `release()` settled the delivery: false when another worker had settled it already, which is still logged as a warning (D-117 to D-119).
 - `RedisStreamsDispatcher::dispatch()` checks the queue name before it builds the envelope: an empty or non-portable name throws `InvalidQueueNameException`, a `QueueExceptionInterface`, instead of the envelope's plain `InvalidArgumentException` (D-124).
 - Requires `waffle-commons/utils`, for the key-material rule the signing key follows: the one dependency besides contracts the perimeter permits.

@@ -57,7 +57,7 @@ final readonly class RedisLease
 
             return $work($client);
         } catch (RedisException $exception) {
-            throw QueueException::transport($exception);
+            throw QueueException::command($exception);
         } finally {
             $this->pool->release($lease);
         }

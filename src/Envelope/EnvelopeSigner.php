@@ -10,7 +10,6 @@ use Waffle\Commons\Utils\Security\KeyMaterial;
 
 use function hash_equals;
 use function hash_hmac;
-use function json_encode;
 use function sprintf;
 
 /**
@@ -56,13 +55,9 @@ final readonly class EnvelopeSigner
      *
      * @throws JsonException When the fields cannot be encoded.
      */
-    public function sign(array $fields): string
+    public function sign(#[\SensitiveParameter] array $fields): string
     {
-        return hash_hmac(
-            'sha256',
-            json_encode($fields, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-            $this->key,
-        );
+        return hash_hmac('sha256', JsonEncoder::encode($fields), $this->key);
     }
 
     /**
@@ -70,7 +65,7 @@ final readonly class EnvelopeSigner
      *
      * @param list<int|string|array<string, string>> $fields
      */
-    public function verifies(array $fields, ?string $signature): bool
+    public function verifies(#[\SensitiveParameter] array $fields, ?string $signature): bool
     {
         if ($signature === null) {
             return false;

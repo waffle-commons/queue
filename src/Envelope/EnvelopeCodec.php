@@ -23,7 +23,6 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function json_decode;
-use function json_encode;
 use function json_validate;
 use function preg_match;
 use function sprintf;
@@ -143,7 +142,7 @@ final readonly class EnvelopeCodec
     /**
      * @throws JsonException When the envelope cannot be encoded.
      */
-    private function write(Envelope $envelope, string $payload): string
+    private function write(Envelope $envelope, #[\SensitiveParameter] string $payload): string
     {
         $entry = [
             'id' => $envelope->id,
@@ -166,14 +165,14 @@ final readonly class EnvelopeCodec
             ]);
         }
 
-        return json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return JsonEncoder::encode($entry);
     }
 
     /**
      * The envelope a queue entry holds, or null when the entry is not one this
      * codec reads ({@see self::read()} says why).
      */
-    public function decode(string $json): ?Envelope
+    public function decode(#[\SensitiveParameter] string $json): ?Envelope
     {
         $read = $this->read($json);
 
@@ -183,7 +182,7 @@ final readonly class EnvelopeCodec
     /**
      * The envelope a queue entry holds, or why the codec refuses it.
      */
-    public function read(string $json): Envelope|Unreadable
+    public function read(#[\SensitiveParameter] string $json): Envelope|Unreadable
     {
         try {
             // json_decode() returns its result untyped: it is kept in a one-element
@@ -288,7 +287,7 @@ final readonly class EnvelopeCodec
         return $instant === false ? null : $instant;
     }
 
-    private function rebuild(string $type, string $payload): MessageInterface|Unreadable
+    private function rebuild(string $type, #[\SensitiveParameter] string $payload): MessageInterface|Unreadable
     {
         foreach ($this->messages as $class) {
             if ($class !== $type) {
