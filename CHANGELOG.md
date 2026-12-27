@@ -27,6 +27,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A03-04 (LOW, queue).
 - Second audit, M-api-async-02 (LOW, queue).
 - Second audit, M-api-async-03 (LOW, queue).
+- Second audit, S-A03-01 (MEDIUM, skeleton).
 
 ### Added
 - `EnvelopeCodec` takes an optional `signingKey`, which must pass the framework's key-material rule (`KeyMaterial::isStrong()` from `waffle-commons/utils`: at least 32 bytes of key material once hex or base64 is decoded, at least 10 distinct bytes, no repeated 8-byte sequence, no `changeme` placeholder; `openssl rand -hex 32` passes, 32 hex characters do not): envelopes are then signed (HMAC-SHA256) and an entry without a valid signature is set aside with the new `UnreadableReason::Tampered`. Without a key nothing changes.
@@ -54,6 +55,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `psr/log` `^3.0` is now required directly (it came through the contracts before).
 - CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.21.4, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- `composer igor` runs `scripts/igor-pinned.sh`: igor-php 0.11.0, the release pinned there, kept in `vendor/` after its first download.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 
 ### Fixed
