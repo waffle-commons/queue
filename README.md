@@ -43,12 +43,16 @@ classes keep no state between calls.
 
 ## 🔑 Redis keys
 
+A queue name keeps to letters, digits, `.`, `_` and `-` (at most 200), and is not `failed`, which the dead-letter
+store uses. Give each application its own prefix ending in `:`, and never a prefix that is the start of another
+(`app:` and `app:mail:`): their keys could meet.
+
 | Key | Type | Holds |
 |---|---|---|
 | `{prefix}{queue}` | stream, consumer group `waffle` | the messages ready for delivery, and the deliveries in flight |
 | `{prefix}{queue}:delayed` | sorted set, scored by due time | delayed messages and retries waiting for their back-off |
-| `{prefix}{queue}:unreadable` | stream | the entries the codec refused, for inspection |
-| `{prefix}failed`, `{prefix}failed:order` | hash, sorted set | the dead-letter store |
+| `{prefix}{queue}:unreadable` | stream | the entries the codec refused, for inspection, each with `from`, `reason`, `type` and `error`; the most recent 10 000 (`unreadableMaxLength`) |
+| `{prefix}failed`, `{prefix}failed:order` | hash, sorted set | the dead-letter store, each record kept 14 days by default (`retentionSeconds`) |
 
 `prefix` defaults to `waffle:queue:` (`StreamOptions::DEFAULT_PREFIX`).
 
@@ -92,12 +96,28 @@ Code that starts background work depends on `QueueDispatcherInterface` only:
 ## ⚠️ Delivery guarantees
 
 - **At least once.** A handler is idempotent, or de-duplicates on `$envelope->id`.
-- **Keep handlers shorter than `claimIdleMs`** (60 s by default). A delivery still running after that is reclaimed
-  by another worker and delivered a second time.
+- **Keep handlers shorter than `claimIdleMs`** (60 s by default): set it above your slowest handler. A delivery still
+  running after that is reclaimed by another worker, delivered a second time and counted as a failed attempt.
 - **Deploy the handlers before the code that dispatches a new message class.** A worker that does not know the class
   sets the entry aside as unreadable instead of handling it.
-- **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** The release script writes the stream and
-  the delayed set in one call; in a cluster, the two keys would have to share a hash slot.
+- **Bound the payload as the consumer does.** `EnvelopeCodec` refuses at dispatch a payload longer than 1 MiB or
+  nested deeper than 64 (the serializer's `JsonCodec` defaults); give it the consumer's limits if they differ.
+- **Sign the envelopes in production:** give `EnvelopeCodec` a `signingKey` that the key-material rule accepts
+  (`openssl rand -hex 32`; 32 hex characters, 16 bytes, are refused), the same key in every producer and worker. Each envelope then carries an HMAC-SHA256 of its fields, and an entry without a valid one (written
+  straight into Redis, or altered there) is set aside as `tampered` before any message is built. Without a key, nothing
+  is signed or checked: anyone who can write to the Redis keyspace can enqueue an allowed message with chosen data.
+  What signing does not do: it does not stop a replay (a genuine envelope written again runs its handler again, and an
+  older copy carries its older attempt count: de-duplicate on `$envelope->id`), it does not enforce `available_at`
+  against the delayed set's score (a writer can promote a delayed message early), and a dead letter's `reason` and
+  failure time are not signed. Changing the key turns every envelope signed with the old one (in flight, delayed, dead
+  letters) into `tampered`: their entries stay in the `:unreadable` stream (its most recent 10 000), so drain the
+  queues before a rotation, or re-add those entries from a worker that still has the old key.
+- **Give the driver a `QueueObservers`** (a PSR-3 logger, a metrics registry) to see each set-aside: it is logged
+  with its reason, never its payload, and counted as `waffle_queue_unreadable_total{queue,reason}`.
+- **One Redis server (or a Sentinel-managed primary), not Redis Cluster.** Each multi-key write is one script:
+  release writes the stream and the delayed set, setting aside writes the stream and its `:unreadable` copy, and the
+  dead-letter store writes its records and their order. In a cluster, each pair would have to share a hash slot.
+  A script runs whole once sent, but Redis does not roll back the commands it ran before an error.
 
 ## 📦 Installation
 
@@ -107,7 +127,8 @@ composer require waffle-commons/queue
 
 ## 🧭 Architectural boundary (`mago guard`)
 
-`Waffle\Commons\Queue` depends only on `waffle-commons/contracts` and the PSR clock interface (`psr/clock`) —
+`Waffle\Commons\Queue` depends only on `waffle-commons/contracts`, `waffle-commons/utils` (the shared foundation:
+`KeyMaterial`, the rule the signing key follows) and the PSR clock interface (`psr/clock`) —
 never on a sibling component's concrete classes. The serializer, the Redis pool and the tracer all come in through
 contracts. Every interface it implements lands in `waffle-commons/contracts` first.
 

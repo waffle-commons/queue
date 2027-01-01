@@ -6,12 +6,14 @@ namespace WaffleTests\Commons\Queue\Fixture;
 
 use DomainException;
 use RuntimeException;
+use Waffle\Commons\Contracts\Exception\Validation\ValidationExceptionInterface;
 use Waffle\Commons\Contracts\Serializer\DtoSerializerInterface;
 use Waffle\Commons\Contracts\Serializer\Exception\SerializerExceptionInterface;
 
 /**
  * A serializer for the one fixture message: `{"invoiceId": "…"}`. An empty or
- * missing id is refused, as a DTO hook would; the id `crash` fails otherwise.
+ * missing id is refused with a validation error, as a DTO hook would; the id
+ * `crash` fails otherwise.
  */
 final readonly class InvoiceSerializer implements DtoSerializerInterface
 {
@@ -32,8 +34,16 @@ final readonly class InvoiceSerializer implements DtoSerializerInterface
 
         $dto = is_string($id) && $id !== '' ? new SendInvoice($id) : null;
         if (!$dto instanceof $class) {
-            throw new class('The payload does not fit.') extends RuntimeException implements
-                SerializerExceptionInterface {};
+            // A validation error, as the serializer's InvalidPayloadException is.
+            throw new class('Field "invoiceId" must not be empty.') extends RuntimeException implements
+                SerializerExceptionInterface,
+                ValidationExceptionInterface {
+                #[\Override]
+                public function getField(): ?string
+                {
+                    return 'invoiceId';
+                }
+            };
         }
 
         return $dto;

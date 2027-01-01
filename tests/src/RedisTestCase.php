@@ -11,6 +11,7 @@ use Waffle\Commons\Queue\Envelope\EnvelopeCodec;
 use Waffle\Commons\Queue\RedisStreams\StreamOptions;
 use WaffleTests\Commons\Queue\AbstractTestCase as TestCase;
 use WaffleTests\Commons\Queue\Fixture\InvoiceSerializer;
+use WaffleTests\Commons\Queue\Fixture\RecordingRedis;
 use WaffleTests\Commons\Queue\Fixture\RedisPool;
 use WaffleTests\Commons\Queue\Fixture\SendInvoice;
 
@@ -48,6 +49,23 @@ abstract class RedisTestCase extends TestCase
     {
         $host = getenv('WAFFLE_TEST_REDIS_HOST');
         $redis = new Redis();
+
+        try {
+            $redis->connect(is_string($host) && $host !== '' ? $host : 'waffle-redis', 6379, 1.5);
+        } catch (RedisException) {
+            self::markTestSkipped('No reachable Redis instance for the integration test.');
+        }
+
+        return $redis;
+    }
+
+    /**
+     * A connected client that records the writes it sends (see RecordingRedis).
+     */
+    protected static function recording(): RecordingRedis
+    {
+        $host = getenv('WAFFLE_TEST_REDIS_HOST');
+        $redis = new RecordingRedis();
 
         try {
             $redis->connect(is_string($host) && $host !== '' ? $host : 'waffle-redis', 6379, 1.5);
